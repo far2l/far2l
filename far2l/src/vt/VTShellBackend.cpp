@@ -6,6 +6,41 @@
 #include <RandomString.h>
 #include <TestPath.h>
 
+void VT_ComposeMarker(std::string &marker)
+{
+	marker.clear();
+	RandomStringAppend(marker, 8, 16, RNDF_ALNUM);
+}
+
+std::string VT_ComposeMarkerCommand(const std::string &marker)
+{
+	// split marker by two parts, separating leading character to avoid echoed
+	// command affecting us, as we want to react only on command's output
+	// there is $FARVTRESULT at the end sometimes so tailing part must be in double quotes
+	std::string out = "printf '\\033_far2l_%s%s\\007' '";
+	out+= marker.front();
+	out+= "' \"";
+	out+= marker.c_str() + 1;
+	out+= "\"";
+	return out;
+}
+
+static std::string VT_ComposePromptCommand(const std::string &exit_marker)
+{
+	// zsh does not decode bash's backslash escapes in PS1. Capture actual
+	// control characters so the prompt still completes a command after SIGINT
+	// aborts the sourced script and skips its explicit completion marker.
+	std::string out = "if [ -n \"${ZSH_VERSION-}\" ]; then\n";
+	// Use the aborted script's default failure status without prompt expansion,
+	// even if the command changes zsh's prompt options before being interrupted.
+	// Normal completion reports FARVTRESULT through the explicit tail.
+	out+= "PS1=\"$(" + VT_ComposeMarkerCommand(exit_marker + "1") + ")\"\nelse\n";
+	out+= "PS1=\"$(" + VT_ComposeMarkerCommand(exit_marker + "\\$?") + ")\"\nfi\n";
+	out+=
+		"PS2=''; PS3=''; PS4=''; PROMPT_COMMAND=''\n";
+	return out;
+}
+
 static std::string VT_ComposeInitialTitleCommand(const char *cd, const char *cmd, bool using_sudo)
 {
 	std::string title = cmd;
@@ -60,13 +95,17 @@ static std::string VT_ComposeInitialTitleCommand(const char *cd, const char *cmd
 	return out;
 }
 
-static std::string VT_ComposeMarkerCommand(const std::string &marker)
+static bool VT_CommandNeedsTerminatingNewline(const char *cmd)
 {
-	// marker contains $FARVTRESULT and thus must be in double quotes
-	std::string out = "printf '\\033_far2l_%s\\007' \"";
-	out+= marker;
-	out+= "\"";
-	return out;
+	const size_t length = strlen(cmd);
+	if (!length || cmd[length - 1] != '\n')
+		return true;
+
+	size_t backslashes = 0;
+	for (size_t i = length - 1; i && cmd[i - 1] == '\\'; --i)
+		++backslashes;
+
+	return backslashes & 1;
 }
 
 // -----------------------------------------------------------------------
@@ -108,8 +147,6 @@ public:
 		const std::string &exit_marker, const std::string &user_profile) const override
 	{
 		std::string content;
-		content+= "trap \"printf ''\" INT\n"; // need marker to be printed even after Ctrl+C pressed
-		content+= "PS1=''; PS2=''; PS3=''; PS4=''; PROMPT_COMMAND=''\n"; // reduce risk of glitches
 
 		// Sourcing directive (dot) with space trailing to avoid adding it to history
 		content+= " . ";
@@ -124,6 +161,7 @@ public:
 			}
 		}
 
+		content+= VT_ComposePromptCommand(exit_marker);
 		if (strcmp(cmd, "exit")!=0) {
 			content+= VT_ComposeInitialTitleCommand(cd, cmd, need_sudo);
 		}
@@ -159,6 +197,15 @@ public:
 		}
 
 		content+= "FARVTRESULT=$?\n"; // it will be echoed to caller from outside
+
+		// vk: seems I've lost this somewhat
+		if (need_sudo) {
+			content+= pwd_suffix;
+			content+= "exit $FARVTRESULT\"\n";
+			content+= "FARVTRESULT=$?\n"; // it will be echoed to caller from outside
+		} else {
+			content+= pwd_suffix;
+		}
 
 		static std::string vthook = InMyConfig("/vtcmd.sh");
 		if (TestPath(vthook).Exists()) {
