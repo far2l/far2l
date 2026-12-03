@@ -2975,7 +2975,7 @@ int FileList::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 	return FALSE;
 }
 
-int FileList::MouseColumnOffset(int ScreenX) const
+int FileList::MouseColumnOffset(MOUSE_EVENT_RECORD* MouseEvent)
 {
 	int CurColumn = MouseToColumn(MouseEvent);
 
@@ -2996,6 +2996,7 @@ int FileList::MouseColumnOffset(int ScreenX) const
 		IsEmpty = TRUE;
 	} else
 		IsEmpty = FALSE;
+	return CurFile;
 }
 
 int FileList::MouseToColumn(MOUSE_EVENT_RECORD *MouseEvent)
@@ -3005,24 +3006,22 @@ int FileList::MouseToColumn(MOUSE_EVENT_RECORD *MouseEvent)
 
 int FileList::MouseToColumn(int x)
 {
-	int CurColumn = 1, ColumnsWidth = 0, I;
+	int CurColumn = 0, ColumnsWidth = 0;
 	int PanelX = x - X1 - 1;
-	int Offset = 0;
-	int Level = 0;
 
 	for (int I = 0; I < ViewSettings.ColumnCount; I++) {
-		if (Level == ColumnsInGlobal) {
-			Offset += Height;
-			Level = 0;
-		}
-
-		ColumnsWidth+= ViewSettings.ColumnWidth[I];
+		/*if (CurColumn == ColumnsInGlobal) {
+			CurColumn = 0;
+		}*/
 
 		if (ColumnsWidth >= PanelX)
 			break;
 
+		ColumnsWidth += ViewSettings.ColumnWidth[I];
+
+
 		ColumnsWidth++;
-		Level++;
+		++CurColumn;
 	}
 	return CurColumn;
 }
@@ -3040,8 +3039,9 @@ int FileList::MouseToPosition(int x, int y)
 	int CurFile = CurTopFile + y - Y1 - 1 - Opt.ShowColumnTitles;
 
 	if (CurColumn > 1)
-		CurFile+= (CurColumn - 1) * Height;
+		CurFile += (CurColumn - 1) * Height;
 	return CurFile;
+}
 
 /*
 	$ 12.09.2000 SVS
@@ -3059,9 +3059,9 @@ void FileList::MoveToMouse(MOUSE_EVENT_RECORD *MouseEvent)
 		Bug #17: Проверим на ПОЛНОСТЬЮ пустую колонку.
 	*/
 	if (Opt.PanelRightClickRule == 1)
-		IsEmpty = (Offset > ListData.Count());
+		IsEmpty = (CurFile > ListData.Count());
 	else if (Opt.PanelRightClickRule == 2 && (MouseEvent->dwButtonState & RIGHTMOST_BUTTON_PRESSED)
-			&& (Offset > ListData.Count())) {
+			&& (CurFile > ListData.Count())) {
 		CurFile = OldCurFile;
 		IsEmpty = TRUE;
 	} else
@@ -4477,8 +4477,7 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 		{
 			const int Row = Pos.Y - Panel.Y1 - 1 - Opt.ShowColumnTitles;
 			return Panel.GetFocus() && Panel.IsVisible() && Pos.X > Panel.X1 && Pos.X < Panel.X2
-					&& Row >= 0 && Row < Panel.Height
-					&& Panel.CurTopFile + Panel.MouseColumnOffset(Pos.X) + Row == Panel.CurFile;
+					&& Row >= 0 && Row < Panel.Height;
 		}
 
 		DirInfoMousePress OnDirInfoMousePress(const MOUSE_EVENT_RECORD &Mouse) const override
