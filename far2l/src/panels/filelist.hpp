@@ -216,13 +216,21 @@ private:
 	int AccessTimeUpdateRequired;
 
 	int UpdateRequired, UpdateRequiredMode, UpdateDisabled;
+	bool DirSizeSortPending = false;
 	int SortGroupsRead;
 	int InternalProcessKey;
 
 	long CacheSelIndex, CacheSelPos;
 	long CacheSelClearIndex, CacheSelClearPos;
 
+	int LastHoveredIndex {-1};
+	int ColumnHovered {-1};
+	int LocationHovered {-1};
+	int SortMarkHovered {-1};
+
 private:
+	int GetColumnTitleByMouse(int MsX);
+
 	virtual void SetSelectedFirstMode(int Mode);
 	virtual int GetSelectedFirstMode() { return SelectedFirst; }
 	virtual void DisplayObject();
@@ -232,6 +240,8 @@ private:
 	void CorrectPosition();
 	void ShowFileList(int Fast);
 	void ShowList(int ShowStatus, int StartColumn, OpenPluginInfo &Info);
+	void ShowDirSizeProgress(const FileListItem &Item, const struct DirInfo &Info);
+	int MouseColumnOffset(MOUSE_EVENT_RECORD* MouseEvent);
 	void SetShowColor(int Position, int ColorType = HIGHLIGHTCOLORTYPE_FILE);
 	DWORD64 GetShowColor(int Position, int ColorType);
 	void ShowSelectedSize();
@@ -247,13 +257,13 @@ private:
 	bool ProcessEnter_ChangeDir(const wchar_t *dir, const wchar_t *select_file = nullptr);
 	// ChangeDir возвращает FALSE, eсли не смогла выставить заданный путь
 	BOOL ChangeDir(const wchar_t *NewDir, BOOL IsUpdated = TRUE);
-	void CountDirSize(DWORD PluginFlags);
+	void CountDirSize(OpenPluginInfo &PluginInfo);
 	void Process_PlaceOnCmdLine(FileListItem* item, FarKey Key);
 	/*
 		$ 19.03.2002 DJ
 		IgnoreVisible - обновить, даже если панель невидима
 	*/
-	void ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessage, int CanBeAnnoying);
+	void ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessage, int CanBeAnnoying, int NoProgress);
 	void UpdatePlugin(int KeepSelection, int IgnoreVisible);
 
 	void MoveSelection(ListDataVec &NewList, ListDataVec &OldList);
@@ -308,8 +318,16 @@ public:
 public:
 	virtual int ProcessKey(FarKey Key);
 	virtual int ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent);
+	virtual int ProcessDrop(EXT_DROP_EVENT_DATA *DropEvent);
+
 	virtual int64_t VMProcess(MacroOpcode OpCode, void *vParam = nullptr, int64_t iParam = 0);
 	virtual void MoveToMouse(MOUSE_EVENT_RECORD *MouseEvent);
+	virtual int MouseToPosition(MOUSE_EVENT_RECORD *MouseEvent);
+	virtual int MouseToColumn(MOUSE_EVENT_RECORD *MouseEvent);
+
+	virtual int MouseToPosition(int X, int Y);
+	virtual int MouseToColumn(int X);
+
 	virtual void SetFocus();
 	virtual void Update(int Mode);
 	/*

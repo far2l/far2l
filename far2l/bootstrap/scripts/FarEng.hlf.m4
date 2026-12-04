@@ -1814,6 +1814,14 @@ folders.
     Check the #Use filter# checkbox to search for files according to user
 defined conditions. Press the #Filter# button to open the ~filters menu~@FiltersMenu@.
 
+    The #Respect Git ignore rules# option skips ignored files and folders in local
+Git repositories, using #.gitignore#, repository and global exclusions. Tracked files
+remain searchable. Enabled by default; requires #git# in #PATH# and is unavailable
+on plugin panels. Outside a Git repository it has no effect. An ignored search root
+remains searchable; ignore rules for its contents still apply. If Git fails, ignored
+files may appear in the affected search area; #.git# remains skipped. Filtering
+continues elsewhere, and a warning is shown.
+
     The #Advanced# button invokes the ~find file advanced options~@FindFileAdvanced@
 dialog that can be used to specify extended set of search properties.
 
@@ -2484,11 +2492,25 @@ enclosed in quotes, you should specify #program "!.!"# and not
      'F' - use full pathnames;
      'A' - use ANSI code page;
      'U' - use UTF-8 code page;
-     'W' - use UTF-16 (Little endian) code page.
+     'W' - use UTF-16 (Little endian) code page;
+     'B' - collect marked files from both panels into a single list.
+
+    ^<wrap>When the #B# modifier is used, the temp file will contain marked
+(selected) files from both the active and passive panels. The command
+is executed once for all selected files rather than once per file.
+This is useful for comparing files from different panels.
 
     For example, the association #!@@AFQ!# means "name of file with the list of
 selected file names, in ANSI encoding, include full pathnames, names with
 spaces will be in quotes".
+
+    The association #!@@BF!# means "name of file with the list of marked files
+from both panels, using full pathnames". Example usage in user menu:
+
+      diff "$(sed -n '1p' "!@@BF!")" "$(sed -n '2p' "!@@BF!")"
+
+    ^<wrap>Mark one file on the left panel and one on the right panel (with #Insert#),
+then run the command to compare them.
 
     3. ^<wrap>When there are multiple associations specified, the meta-characters !@@!
 and !$! are shown in the menu as is. Those characters are translated when the
@@ -3791,6 +3813,18 @@ $ #Settings dialog: editor#
   #Word wrap#               Word wrap. This option can also be toggled by
                           pressing #F3# in the editor.
 
+  #Copy mouse selection to PRIMARY#    This option is intended to place the selected text into 
+                          special X11 (some compositors like KDE KWin have the same for Wayland) 
+                          buffer named PRIMARY as addition to standard clipboard.                          
+                          
+                          If the option toggled, every time you select text block via mouse,
+                          it is being copied to PRIMARY buffer automatically and become available 
+                          immediately for other applications within the same X11 or Wayland 
+                          session. The standard clipboard works as before and won't be touched.
+
+  #Place content from PRIMARY buffer#        If toggled, the PRIMARY buffer contents will be 
+                          placed by 2nd mouse button click (typically mouse wheel) insterad of 
+                          the standard clipboard. 
 
   #Use .editorconfig#       Processing .editorconfig parameters
   #settings files#          (see ~https://editorconfig.org~@https://editorconfig.org@ for details)
@@ -4186,6 +4220,8 @@ wildcards ('*' and '?') and special expressions:
     #[c,x-z]#     any character enclosed by the brackets.
                 Both separate characters and character intervals
                 are allowed.
+    #${VAR}#      VAR will be resolved from environment;
+                Useful to put some complex mask there
 
     For example, files ftp.exe, fc.exe and f.ext may be selected using mask
 f*.ex?, mask *co* will select both color.ini and edit.com, mask [c-f,t]*.txt
@@ -4229,6 +4265,8 @@ the character '#|#'.
     The same as *|*.bak
  6. *|/^pict\d{1,3}\.gif$/i
     All files except for pict0.gif — pict999.gif, disregard the character case.
+ 7. *|${IRRELEVANT}
+    All files except for listed in IRRELEVANT environment variable
 
     The comma (or semicolon) is used for separating file masks from each other,
 and the '|' character separates include masks from exclude masks.
