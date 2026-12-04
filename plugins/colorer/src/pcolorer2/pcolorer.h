@@ -72,7 +72,23 @@ enum {
   mAutoDetect,
   mFavorites,
   mKeyAssignDialogTitle,
-  mKeyAssignTextTitle
+  mKeyAssignTextTitle,
+  mSpellCorrect,
+  mSpellLive,
+  mSpellLanguage,
+  mSpellTitle,
+  mSpellLanguagePrompt,
+  mSpellLibraryUnavailable,
+  mSpellDictionaryUnavailable,
+  mSpellNoWord,
+  mSpellCorrectWord,
+  mSpellNoSuggestions,
+  mSpellCheckFailed,
+  mSpellLocked,
+  mSpellEditFailed,
+  mSpellEnable,
+  mSpellLibraryStatus,
+  mSpellDictionaryStatus
 };
 
 uUnicodeString GetConfigPath(const UnicodeString& sub);
