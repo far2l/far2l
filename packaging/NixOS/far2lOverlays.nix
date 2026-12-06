@@ -143,7 +143,7 @@ in
             ];
             # Colorer loads Enchant with dlopen, so pass its runtime library explicitly.
             spellingArgs = lib.optionalString prev.stdenv.hostPlatform.isLinux ''
-              --set-default FAR2L_ENCHANT_LIBRARY "${lib.getLib prev.enchant}/lib/libenchant-2.so.2"
+              --set-default FARCOLORER_ENCHANT_LIBRARY "${lib.getLib prev.enchant}/lib/libenchant-2.so.2"
             '';
           in
           ''

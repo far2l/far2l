@@ -47,9 +47,13 @@
 
       <scheme name="jsMETA"/>
 
-      <scheme name="RE">
+      <scheme name="QuotedString">
          <regexp match="/\\./" region0="StringContent"/>
          <inherit scheme="jsMETA"/>
+      </scheme>
+
+      <scheme name="RE">
+         <inherit scheme="QuotedString"/>
       </scheme>
 
       <scheme name="actionscript">
@@ -72,7 +76,7 @@
          <inherit scheme="def:Number"/>
 <!-- Strings -->
          <inherit scheme="c:String"/>
-         <block start="/\x27/" end="/\x27/" scheme="RE" region="String"/>
+         <block start="/\x27/" end="/\x27/" scheme="QuotedString" region="String"/>
 
          <block start="/( [\=\!]\~ |
                          [^&lt;\]\}\)\+\-\w\s\/] |
