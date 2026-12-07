@@ -1249,6 +1249,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 			_vta.Write(error_str.c_str(), error_str.size());
 			return false;
 		}
+		_init_user_profile.clear();
 
 		// drain output into dummy console until start marker arrived
 		MakeConsoleDisabled(true);
