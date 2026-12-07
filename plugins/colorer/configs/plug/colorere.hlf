@@ -232,8 +232,8 @@ some problems occurs in current syntax.
 $^#FarColorer is a syntax highlighting plugin for far2l (fork of Far Manager)#
 $# Spell checking#
 
-  Spell checking is based on file parsing by the selected ~FarColorer~@contents@ scheme
-and use #Enchant# library dictionaries from your system.
+  ~FarColorer~@contents@ uses the selected syntax scheme to identify text to
+check, and uses dictionaries from the system's #Enchant 2# library.
    Enchant official site: ~https://rrthomas.github.io/enchant~@https://rrthomas.github.io/enchant@
    Enchant in repositories: ~https://repology.org/project/enchant/versions~@https://repology.org/project/enchant/versions@
 
@@ -242,9 +242,12 @@ and use #Enchant# library dictionaries from your system.
   #1 Correct word under cursor#
     Opens a list of spelling suggestions. Choosing one replaces that word.
 
+  #This file#
+
   #2 Check as plain text#
-    Option for the current file to force spell checking of all words in the file.
-This is useful if the current FarColorer scheme does not allow you to check some text elements.
+    Use plain text spelling rules for this file, including when correcting a
+word under the cursor. This is useful when the selected scheme skips the text
+you want to check. FarColorer remembers the setting when you reopen the file.
 
 @??Dictionaries
   #3 Dictionaries...#
@@ -252,15 +255,16 @@ This is useful if the current FarColorer scheme does not allow you to check some
 when you reopen it. Choose #Use the default dictionaries# to follow the
 global setting again.
 
+  #All files#
+
   #4 Enable spell checking#
     Enables editor spell checking. This option is on by default.
 
   #5 Underline misspellings#
-    Underlines misspellings in plain text, Markdown prose, and source comments.
-While you edit a word, its underline is paused. Finishing the word or
-moving the cursor out of it checks it again.
-This option is on by default. Spelling checks use an installed Enchant 2
-provider and dictionary.
+    Underlines misspellings in plain text, prose in supported formats such as
+Markdown, HTML and TeX, and source comments. While you edit a word, its
+underline is paused. Finishing the word or moving the cursor out of it
+checks it again. This option is on by default.
 
   #6 Check string literals#
     Checks text in recognized string regions. Escapes, delimiters, and
@@ -273,6 +277,15 @@ This option is off by default.
 is accepted if any selected dictionary recognizes it. #Use the system locale#
 takes the language from far2l's locale. If it specifies no language,
 FarColorer checks #LANG#, then falls back to #en_US#.
+
+  #8 Spelling exclusions...#
+    Enter a comma-separated list of Far masks. Masks match the file name
+without its directory. For example, #*.log,*.log[.-][0-9]*# covers
+#app.log#, #app.log.1# and #app.log-2026-12-07#.
+The default covers #.log#, #.trc#, #.trace#, #.out#, #.err#, #syslog#
+and #messages#, including numbered and dated rotations.
+Matching files skip both underlining and manual correction. Clear the
+field and press #OK# to remove the exclusions.
 
   Notes:
 
@@ -355,5 +368,3 @@ $# About authors#
 
     #ctapmex# (Aleksey Dobrunov)
            email  : ctapmex at ctapmex dot com
-
-   #exkrexpexfex# (Alexey Shelaev): feature ~Spell checking~@spellcheck@

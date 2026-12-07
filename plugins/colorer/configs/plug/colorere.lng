@@ -96,3 +96,6 @@
 "&2 Check as plain text"
 "This file"
 "All files"
+"Spell checking is excluded for this file."
+"&8 Spelling exclusions..."
+"Filename masks to skip (leave empty to clear):"

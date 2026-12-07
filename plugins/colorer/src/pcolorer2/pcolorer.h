@@ -102,7 +102,10 @@ enum {
   mSpellStringLiterals,
   mSpellPlainText,
   mSpellThisFileGroup,
-  mSpellAllFilesGroup
+  mSpellAllFilesGroup,
+  mSpellExcludedByMask,
+  mSpellExcludeMask,
+  mSpellExcludeMaskPrompt
 };
 
 uUnicodeString GetConfigPath(const UnicodeString& sub);

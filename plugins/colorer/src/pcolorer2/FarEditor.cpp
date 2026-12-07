@@ -25,11 +25,9 @@ const UnicodeString DFirstLines("firstlines");
 const UnicodeString DFirstLineBytes("firstlinebytes");
 
 FarEditor::FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
-                     const bool& spellingEnabled, const bool& liveSpelling,
                      const bool& checkStringLiterals,
                      const std::string& defaultSpellLanguage)
-    : info(inf), parserFactory(pf), spellChecker(checker), spellingEnabled(spellingEnabled),
-      liveSpelling(liveSpelling), checkStringLiterals(checkStringLiterals),
+    : info(inf), parserFactory(pf), spellChecker(checker), checkStringLiterals(checkStringLiterals),
       defaultSpellLanguage(defaultSpellLanguage)
 {
   UnicodeString dso("def:Outlined");
@@ -562,7 +560,7 @@ bool FarEditor::progressParse(int msBudget)
 }
 
 
-int FarEditor::editorEvent(int event, void* param)
+int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 {
   // ignore event
   if (event != EE_REDRAW || (event == EE_REDRAW && param == EEREDRAW_ALL && inRedraw)) {
@@ -608,8 +606,7 @@ int FarEditor::editorEvent(int event, void* param)
     throw Exception("HRD Background region 'def:Text' not found");
   }
 
-  const bool showSpelling = spellingEnabled && liveSpelling &&
-                            spellingStatus() == SpellChecker::Status::Ready;
+  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
   SpellCursor spellCursor;
   for (int lno = ei.TopScreenLine; lno < ei.TopScreenLine + WindowSizeY; lno++) {
     if (lno >= ei.TotalLines) {
