@@ -18,7 +18,8 @@
 #include "tools.h"
 
 const std::string cSectionName = "Settings";
-const char cSpellFilesSection[] = "SpellDictionariesByFile";
+const char cSpellFileDictionaries[] = "Dictionaries";
+const char cSpellFilePlainText[] = "PlainText";
 // registry keys
 const char cRegEnabled[] = "Enabled";
 const char cRegHrdName[] = "HrdName";
@@ -63,21 +64,22 @@ const UnicodeString DAutodetect("autodetect");
 
 namespace
 {
-std::string spellFileKey(const std::wstring& path)
+std::string spellFileSection(const std::wstring& path)
 {
   // Encode the full path so INI delimiters and whitespace in filenames are safe.
   constexpr char hex[] = "0123456789abcdef";
   const auto bytes = StrWide2MB(path);
-  std::string key;
-  key.reserve(bytes.size() * 2);
+  std::string section;
+  section.reserve(bytes.size() * 2);
   for (unsigned char byte : bytes) {
-    key += hex[byte >> 4];
-    key += hex[byte & 15];
+    section += hex[byte >> 4];
+    section += hex[byte & 15];
   }
-  return key;
+  return section;
 }
 
-bool saveSpellLanguage(const std::string& historyPath, const std::string& key, const std::string& language)
+bool saveSpellFileOption(const std::string& historyPath, const std::string& section,
+                         const std::string& name, const std::string& value)
 {
   // KeyFileHelper replaces the history inode on save, so lock a stable sibling.
   FDScope lock((historyPath + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
@@ -91,11 +93,14 @@ bool saveSpellLanguage(const std::string& historyPath, const std::string& key, c
       return false;
     }
   }
-  if (language.empty()) {
-    history.RemoveKey(cSpellFilesSection, key);
+  if (value.empty()) {
+    history.RemoveKey(section, name);
+    if (const auto* options = history.GetSectionValues(section); options && options->empty()) {
+      history.RemoveSection(section);
+    }
   }
   else {
-    history.SetString(cSpellFilesSection, key, language);
+    history.SetString(section, name, value);
   }
   return history.Save();
 }
@@ -257,23 +262,31 @@ void FarEditorSet::openSpellingMenu()
       editor = addCurrentEditor();
     }
 
-    constexpr std::array<int, 6> actions {
-        mSpellEnable, mSpellCorrect, mSpellLive, mSpellLanguage, mSpellDefaultLanguage,
-        mSpellStringLiterals};
+    constexpr std::array<int, 9> actions {
+        mSpellCorrect,
+        mSpellThisFileGroup, mSpellPlainText, mSpellLanguage,
+        mSpellAllFilesGroup, mSpellEnable, mSpellLive, mSpellStringLiterals, mSpellDefaultLanguage};
     std::array<FarMenuItemEx, actions.size()> menu {};
     for (size_t i = 0; i < actions.size(); ++i) {
       const int action = actions[i];
       menu[i].Text = GetMsg(action);
+      if (action == mSpellThisFileGroup || action == mSpellAllFilesGroup) {
+        menu[i].Flags = MIF_SEPARATOR;
+        continue;
+      }
       if ((action == mSpellEnable && Opt.spellingEnabled) ||
           (action == mSpellLive && Opt.liveSpelling) ||
-          (action == mSpellStringLiterals && Opt.checkStringLiterals)) {
+          (action == mSpellStringLiterals && Opt.checkStringLiterals) ||
+          (action == mSpellPlainText && editor->getSpellAsPlainText())) {
         menu[i].Flags |= MIF_CHECKED;
       }
       if (!Opt.spellingEnabled && (action == mSpellCorrect || action == mSpellLive)) {
         menu[i].Flags |= MIF_DISABLE;
       }
+      if (action == (Opt.spellingEnabled ? mSpellCorrect : mSpellEnable)) {
+        menu[i].Flags |= MIF_SELECTED;
+      }
     }
-    menu.front().Flags |= MIF_SELECTED;
 
     const wchar_t* spellStatus = nullptr;
     if (Opt.spellingEnabled) {
@@ -306,6 +319,18 @@ void FarEditorSet::openSpellingMenu()
       case mSpellCorrect:
         editor->correctSpelling();
         break;
+      case mSpellPlainText: {
+        const bool enabled = !editor->getSpellAsPlainText();
+        const auto section = spellFileSection(getCurrentFilePath());
+        if (!section.empty() &&
+            !saveSpellFileOption(spellHistoryIni, section, cSpellFilePlainText, enabled ? "1" : "")) {
+          editor->showSpellMessage(mSpellHistorySaveFailed);
+          break;
+        }
+        editor->setSpellAsPlainText(enabled);
+        Info.EditorControl(ECTL_REDRAW, nullptr);
+        break;
+      }
       case mSpellLive:
         if (Opt.liveSpelling || editor->prepareSpelling()) {
           Opt.liveSpelling = !Opt.liveSpelling;
@@ -445,8 +470,9 @@ void FarEditorSet::chooseSpellLanguage(FarEditor& editor, bool forFile)
   }
   if (language != current) {
     if (forFile) {
-      const auto key = spellFileKey(getCurrentFilePath());
-      if (!key.empty() && !saveSpellLanguage(spellHistoryIni, key, language)) {
+      const auto section = spellFileSection(getCurrentFilePath());
+      if (!section.empty() &&
+          !saveSpellFileOption(spellHistoryIni, section, cSpellFileDictionaries, language)) {
         editor.showSpellMessage(mSpellHistorySaveFailed);
         return;
       }
@@ -1295,10 +1321,11 @@ FarEditor* FarEditorSet::addCurrentEditor()
                                Opt.liveSpelling, Opt.checkStringLiterals, Opt.spellLanguage);
   farEditorInstances.emplace(ei.EditorID, editor);
   const auto path = getCurrentFilePath();
-  const auto key = spellFileKey(path);
-  if (!key.empty()) {
-    KeyFileReadSection history(spellHistoryIni, cSpellFilesSection);
-    editor->setSpellLanguageOverride(history.GetString(key));
+  const auto section = spellFileSection(path);
+  if (!section.empty()) {
+    KeyFileReadSection history(spellHistoryIni, section);
+    editor->setSpellLanguageOverride(history.GetString(cSpellFileDictionaries));
+    editor->setSpellAsPlainText(history.GetInt(cSpellFilePlainText) != 0);
   }
   const UnicodeString fullName(path.c_str());
   const UnicodeString name(fullName, fullName.lastIndexOf('/') + 1);

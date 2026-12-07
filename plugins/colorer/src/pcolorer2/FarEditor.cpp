@@ -674,7 +674,7 @@ int FarEditor::editorEvent(int event, void* param)
 
     LineRegion* l1 = nullptr;
 
-    if (drawSyntax || drawPairs || showSpelling) {
+    if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
       l1 = baseEditor->getLineRegions(lno);
     }
 

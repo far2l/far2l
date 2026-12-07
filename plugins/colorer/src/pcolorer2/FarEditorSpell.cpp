@@ -9,6 +9,7 @@ const UnicodeString defaultType("default");
 const UnicodeString markdownType("markdown");
 const UnicodeString htmlType("html");
 const UnicodeString phpType("php");
+const UnicodeString texType("TeX");
 const UnicodeString backgroundTextRegion("def:Text");
 
 std::wstring cursorContext(std::wstring_view line, size_t cursor)
@@ -55,9 +56,10 @@ std::wstring cursorContext(std::wstring_view line, size_t cursor)
   return context;
 }
 
-bool markdownProse(const LineRegion& span)
+bool documentProse(const LineRegion& span, const UnicodeString& type)
 {
-  if (span.scheme && span.scheme->getFileType() &&
+  const bool markdown = type == markdownType;
+  if (markdown && span.scheme && span.scheme->getFileType() &&
       span.scheme->getFileType()->getName() != markdownType) {
     return false;
   }
@@ -65,13 +67,25 @@ bool markdownProse(const LineRegion& span)
     return true;
   }
 
+  const auto& region = span.region->getName();
+  if (type == texType) {
+    // Verbatim also uses Bracket, with a different scheme.
+    static const UnicodeString bracketRegion("TeX:Bracket");
+    static const UnicodeString texScheme("TeX:TeX");
+    const auto* scheme = span.scheme ? span.scheme->getName() : nullptr;
+    return region == bracketRegion && scheme && *scheme == texScheme;
+  }
+  if (!markdown) {
+    return region == backgroundTextRegion;
+  }
+
   static const UnicodeString prose[] = {
-      UnicodeString("def:Text"), UnicodeString("markdown:Text"),
+      backgroundTextRegion, UnicodeString("markdown:Text"),
       UnicodeString("markdown:HeadText"), UnicodeString("markdown:ListText"),
       UnicodeString("markdown:QuoteText"), UnicodeString("markdown:EmText"),
       UnicodeString("markdown:StrongText"), UnicodeString("markdown:LinkText"),
       UnicodeString("markdown:LinkTitle")};
-  return std::find(std::begin(prose), std::end(prose), span.region->getName()) != std::end(prose);
+  return std::find(std::begin(prose), std::end(prose), region) != std::end(prose);
 }
 }
 
@@ -82,9 +96,10 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
     return {};
   }
   const auto* type = getFileType();
-  const bool plain = !type || type->getName() == textType || type->getName() == defaultType;
-  const bool markdown = type && type->getName() == markdownType;
-  const bool checkHtmlProse = type && (type->getName() == htmlType || type->getName() == phpType);
+  const auto& typeName = type ? type->getName() : defaultType;
+  const bool plain = spellAsPlainText || typeName == textType || typeName == defaultType;
+  const bool markdown = typeName == markdownType;
+  const bool checkProse = markdown || typeName == htmlType || typeName == phpType || typeName == texType;
   const int lineLength = static_cast<int>(line.size());
   const int length = maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
   std::vector<unsigned char> prose;
@@ -101,10 +116,8 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
       if (start == end) {
         continue;
       }
-      const bool htmlProse = checkHtmlProse &&
-                             (!span->region || span->region->getName() == backgroundTextRegion);
-      bool check = htmlProse || (markdown ? markdownProse(*span) :
-          span->region && commentRegion && span->region->hasParent(commentRegion));
+      bool check = (checkProse && documentProse(*span, typeName)) ||
+                   (!markdown && span->region && commentRegion && span->region->hasParent(commentRegion));
       if (checkStringLiterals && !markdown && span->region && stringRegion &&
           span->region->hasParent(stringRegion)) {
         const auto& name = span->region->getName();
@@ -252,7 +265,7 @@ void FarEditor::correctSpelling()
 
   std::wstring line(source.StringText, source.StringLength);
   const auto context = cursorContext(line, editor.CurPos);
-  const auto* regions = baseEditor->getLineRegions(editor.CurLine);
+  const auto* regions = spellAsPlainText ? nullptr : baseEditor->getLineRegions(editor.CurLine);
   const auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
   const auto word = std::find_if(words.begin(), words.end(), [&](const SpellWord& span) {
     return span.start <= editor.CurPos && editor.CurPos <= span.end;
