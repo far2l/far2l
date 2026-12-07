@@ -32,6 +32,7 @@ const char cRegSpellingEnabled[] = "SpellingEnabled";
 const char cRegLiveSpelling[] = "LiveSpelling";
 const char cRegSpellStringLiterals[] = "SpellStringLiterals";
 const char cRegSpellLanguage[] = "SpellLanguage";
+const char cRegSpellExcludeMask[] = "SpellExcludeMask";
 const char cRegViewerColoring[] = "ViewerColoring";
 const char cRegOldOutLine[] = "OldOutlineView";
 const char cRegTrueMod[] = "TrueMod";
@@ -49,6 +50,10 @@ const int cCrossDrawDefault = 2;
 const bool cPairsDrawDefault = true;
 const bool cSyntaxDrawDefault = true;
 const char cSpellLanguageDefault[] = "en_US,ru_RU";
+const wchar_t cSpellExcludeMaskDefault[] =
+    L"*.log,*.log[.-][0-9]*,*.trc,*.trc[.-][0-9]*,*.trace,*.trace[.-][0-9]*,"
+    L"*.out,*.out[.-][0-9]*,*.err,*.err[.-][0-9]*,syslog,syslog[.-][0-9]*,"
+    L"messages,messages[.-][0-9]*";
 const int cViewerColoringDefault = VIEWER_COLORING_QUICK_VIEW;
 const bool cOldOutLineDefault = true;
 const bool cTrueMod = true;
@@ -262,10 +267,20 @@ void FarEditorSet::openSpellingMenu()
       editor = addCurrentEditor();
     }
 
-    constexpr std::array<int, 9> actions {
+    const bool excluded = isSpellingExcluded();
+    const bool canCorrect = Opt.spellingEnabled && !excluded;
+    const auto prepareSpelling = [&] {
+      if (excluded) {
+        editor->spellingStatus(true);
+        return true;
+      }
+      return editor->prepareSpelling();
+    };
+    constexpr std::array<int, 10> actions {
         mSpellCorrect,
         mSpellThisFileGroup, mSpellPlainText, mSpellLanguage,
-        mSpellAllFilesGroup, mSpellEnable, mSpellLive, mSpellStringLiterals, mSpellDefaultLanguage};
+        mSpellAllFilesGroup, mSpellEnable, mSpellLive, mSpellStringLiterals, mSpellDefaultLanguage,
+        mSpellExcludeMask};
     std::array<FarMenuItemEx, actions.size()> menu {};
     for (size_t i = 0; i < actions.size(); ++i) {
       const int action = actions[i];
@@ -280,16 +295,18 @@ void FarEditorSet::openSpellingMenu()
           (action == mSpellPlainText && editor->getSpellAsPlainText())) {
         menu[i].Flags |= MIF_CHECKED;
       }
-      if (!Opt.spellingEnabled && (action == mSpellCorrect || action == mSpellLive)) {
+      if ((action == mSpellCorrect && !canCorrect) ||
+          (action == mSpellLive && !Opt.spellingEnabled) ||
+          (excluded && (action == mSpellPlainText || action == mSpellLanguage))) {
         menu[i].Flags |= MIF_DISABLE;
       }
-      if (action == (Opt.spellingEnabled ? mSpellCorrect : mSpellEnable)) {
+      if (action == (canCorrect ? mSpellCorrect : mSpellEnable)) {
         menu[i].Flags |= MIF_SELECTED;
       }
     }
 
-    const wchar_t* spellStatus = nullptr;
-    if (Opt.spellingEnabled) {
+    const wchar_t* spellStatus = excluded ? GetMsg(mSpellExcludedByMask) : nullptr;
+    if (canCorrect) {
       switch (editor->spellingStatus()) {
         case SpellChecker::Status::Ready:
           if (!spellChecker.unavailableDictionaries().empty()) {
@@ -312,12 +329,14 @@ void FarEditorSet::openSpellingMenu()
         Opt.spellingEnabled = !Opt.spellingEnabled;
         SaveSettings();
         if (Opt.spellingEnabled) {
-          editor->prepareSpelling();
+          prepareSpelling();
         }
         Info.EditorControl(ECTL_REDRAW, nullptr);
         break;
       case mSpellCorrect:
-        editor->correctSpelling();
+        if (canCorrect) {
+          editor->correctSpelling();
+        }
         break;
       case mSpellPlainText: {
         const bool enabled = !editor->getSpellAsPlainText();
@@ -332,7 +351,7 @@ void FarEditorSet::openSpellingMenu()
         break;
       }
       case mSpellLive:
-        if (Opt.liveSpelling || editor->prepareSpelling()) {
+        if (Opt.liveSpelling || prepareSpelling()) {
           Opt.liveSpelling = !Opt.liveSpelling;
           SaveSettings();
           Info.EditorControl(ECTL_REDRAW, nullptr);
@@ -349,6 +368,9 @@ void FarEditorSet::openSpellingMenu()
       case mSpellDefaultLanguage:
         chooseSpellLanguage(*editor, false);
         break;
+      case mSpellExcludeMask:
+        configureSpellExclusions();
+        break;
     }
   } catch (Exception& e) {
     COLORER_LOG_ERROR("%", e.what());
@@ -356,6 +378,26 @@ void FarEditorSet::openSpellingMenu()
     msg.append(e.what());
     showExceptionMessage(&msg);
     disableColorer();
+  }
+}
+
+void FarEditorSet::configureSpellExclusions()
+{
+  auto mask = Opt.spellExcludeMask;
+  std::wstring input(std::max<size_t>(4096, mask.size() + 1), L'\0');
+  while (Info.InputBox(GetMsg(mSpellTitle), GetMsg(mSpellExcludeMaskPrompt), nullptr, mask.c_str(),
+                       input.data(), static_cast<int>(input.size() - 1), nullptr,
+                       FIB_ENABLEEMPTY | FIB_BUTTONS)) {
+    mask = trim(input.data());
+    if (mask.empty() ||
+        FSF.ProcessName(mask.c_str(), nullptr, 0, PN_CHECKMASK | PN_SHOWERRORMESSAGE)) {
+      if (mask != Opt.spellExcludeMask) {
+        setSpellExcludeMask(std::move(mask));
+        SaveSettings();
+        Info.EditorControl(ECTL_REDRAW, nullptr);
+      }
+      return;
+    }
   }
 }
 
@@ -1094,7 +1136,7 @@ int FarEditorSet::editorEvent(int Event, void* Param)
       case EE_REDRAW: {
         editor = getCurrentEditor();
         if (editor) {
-          return editor->editorEvent(Event, Param);
+          return editor->editorEvent(Event, Param, shouldUnderlineSpelling());
         }
         else {
           return 0;
@@ -1103,7 +1145,7 @@ int FarEditorSet::editorEvent(int Event, void* Param)
       case EE_GOTFOCUS: {
         if (!getCurrentEditor()) {
           editor = addCurrentEditor();
-          return editor->editorEvent(EE_REDRAW, EEREDRAW_CHANGE);
+          return editor->editorEvent(EE_REDRAW, EEREDRAW_CHANGE, shouldUnderlineSpelling());
         }
         return 0;
       }
@@ -1317,8 +1359,8 @@ FarEditor* FarEditorSet::addCurrentEditor()
   EditorInfo ei {};
   Info.EditorControl(ECTL_GETINFO, &ei);
 
-  auto* editor = new FarEditor(&Info, parserFactory.get(), spellChecker, Opt.spellingEnabled,
-                               Opt.liveSpelling, Opt.checkStringLiterals, Opt.spellLanguage);
+  auto* editor = new FarEditor(&Info, parserFactory.get(), spellChecker, Opt.checkStringLiterals,
+                               Opt.spellLanguage);
   farEditorInstances.emplace(ei.EditorID, editor);
   const auto path = getCurrentFilePath();
   const auto section = spellFileSection(path);
@@ -1357,6 +1399,32 @@ std::wstring FarEditorSet::getCurrentFilePath()
   Info.EditorControl(ECTL_GETFILENAME, path.data());
   path.resize(size - 1);
   return path;
+}
+
+bool FarEditorSet::isSpellingExcluded()
+{
+  if (Opt.spellExcludeMask.empty()) {
+    return false;
+  }
+  auto path = getCurrentFilePath();
+  if (path != lastSpellExcludePath) {
+    lastSpellExcluded = !path.empty() &&
+        FSF.ProcessName(Opt.spellExcludeMask.c_str(), path.data(), 0, PN_CMPNAMELIST | PN_SKIPPATH) != 0;
+    lastSpellExcludePath = std::move(path);
+  }
+  return lastSpellExcluded;
+}
+
+bool FarEditorSet::shouldUnderlineSpelling()
+{
+  return Opt.spellingEnabled && Opt.liveSpelling && !isSpellingExcluded();
+}
+
+void FarEditorSet::setSpellExcludeMask(std::wstring mask)
+{
+  Opt.spellExcludeMask = std::move(mask);
+  lastSpellExcludePath.clear();
+  lastSpellExcluded = false;
 }
 
 FarEditor* FarEditorSet::getCurrentEditor()
@@ -1468,6 +1536,7 @@ void FarEditorSet::ReadSettings()
   Opt.liveSpelling = kfh.GetInt(cRegLiveSpelling, 1) != 0;
   Opt.checkStringLiterals = kfh.GetInt(cRegSpellStringLiterals, 0) != 0;
   Opt.spellLanguage = kfh.GetString(cRegSpellLanguage, cSpellLanguageDefault);
+  setSpellExcludeMask(kfh.GetString(cRegSpellExcludeMask, cSpellExcludeMaskDefault));
   if (Opt.spellLanguage == "auto") {
     Opt.spellLanguage = SpellChecker::SystemLocale;
   }
@@ -1496,6 +1565,7 @@ void FarEditorSet::SetDefaultSettings() const
   kfh.SetInt(cSectionName, cRegLiveSpelling, 1);
   kfh.SetInt(cSectionName, cRegSpellStringLiterals, 0);
   kfh.SetString(cSectionName, cRegSpellLanguage, cSpellLanguageDefault);
+  kfh.SetString(cSectionName, cRegSpellExcludeMask, cSpellExcludeMaskDefault);
   kfh.SetInt(cSectionName, cRegViewerColoring, cViewerColoringDefault);
   kfh.SetInt(cSectionName, cRegOldOutLine, cOldOutLineDefault);
   kfh.SetInt(cSectionName, cRegTrueMod, cTrueMod);
@@ -1518,6 +1588,7 @@ void FarEditorSet::SaveSettings() const
   kfh.SetInt(cSectionName, cRegLiveSpelling, Opt.liveSpelling);
   kfh.SetInt(cSectionName, cRegSpellStringLiterals, Opt.checkStringLiterals);
   kfh.SetString(cSectionName, cRegSpellLanguage, Opt.spellLanguage.c_str());
+  kfh.SetString(cSectionName, cRegSpellExcludeMask, Opt.spellExcludeMask.c_str());
   kfh.SetInt(cSectionName, cRegViewerColoring, Opt.viewerColoring);
   kfh.SetInt(cSectionName, cRegOldOutLine, Opt.oldOutline);
   kfh.SetInt(cSectionName, cRegTrueMod, Opt.TrueModOn);

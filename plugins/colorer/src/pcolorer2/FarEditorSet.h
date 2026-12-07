@@ -107,6 +107,7 @@ struct Options
   bool liveSpelling;
   bool checkStringLiterals;
   std::string spellLanguage;
+  std::wstring spellExcludeMask;
   int viewerColoring;
   bool oldOutline;
   bool TrueModOn;
@@ -198,6 +199,10 @@ class FarEditorSet
   /** Shows dialog of file type selection */
   void chooseType();
   void chooseSpellLanguage(FarEditor& editor, bool forFile);
+  void configureSpellExclusions();
+  bool isSpellingExcluded();
+  bool shouldUnderlineSpelling();
+  void setSpellExcludeMask(std::wstring mask);
   /** FAR localized messages */
   static const wchar_t* GetMsg(int msg);
   /** Applies the current settings for editors*/
@@ -266,6 +271,8 @@ class FarEditorSet
   int viewFirst = 0;  // 0 - init;  1 - first run view; 2 - first run editor
   std::string settingsIni;
   std::string spellHistoryIni;
+  std::wstring lastSpellExcludePath;
+  bool lastSpellExcluded = false;
 };
 
 #endif

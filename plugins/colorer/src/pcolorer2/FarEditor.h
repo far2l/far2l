@@ -69,7 +69,7 @@ class FarEditor : public LineSource
   /** Creates FAR editor instance.
    */
   FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
-            const bool& spellingEnabled, const bool& liveSpelling, const bool& checkStringLiterals,
+            const bool& checkStringLiterals,
             const std::string& defaultSpellLanguage);
   /** Drops this editor */
   ~FarEditor() override = default;
@@ -143,7 +143,7 @@ class FarEditor : public LineSource
   void updateHighlighting();
 
   /** Handle passed FAR editor event */
-  int editorEvent(int event, void* param);
+  int editorEvent(int event, void* param, bool underlineSpelling);
   /** Dispatch editor input event */
   int editorInput(const INPUT_RECORD* ir);
   bool backgroundParseTick();
@@ -174,8 +174,6 @@ class FarEditor : public LineSource
   };
 
   SpellChecker& spellChecker;
-  const bool& spellingEnabled;
-  const bool& liveSpelling;
   const bool& checkStringLiterals;
   const std::string& defaultSpellLanguage;
   std::string spellLanguageOverride;
