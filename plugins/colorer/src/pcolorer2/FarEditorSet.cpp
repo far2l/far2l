@@ -269,6 +269,13 @@ void FarEditorSet::openSpellingMenu()
 
     const bool excluded = isSpellingExcluded();
     const bool canCorrect = Opt.spellingEnabled && !excluded;
+    const auto prepareSpelling = [&] {
+      if (excluded) {
+        editor->spellingStatus(true);
+        return true;
+      }
+      return editor->prepareSpelling();
+    };
     constexpr std::array<int, 10> actions {
         mSpellCorrect,
         mSpellThisFileGroup, mSpellPlainText, mSpellLanguage,
@@ -321,8 +328,8 @@ void FarEditorSet::openSpellingMenu()
       case mSpellEnable:
         Opt.spellingEnabled = !Opt.spellingEnabled;
         SaveSettings();
-        if (Opt.spellingEnabled && !excluded) {
-          editor->prepareSpelling();
+        if (Opt.spellingEnabled) {
+          prepareSpelling();
         }
         Info.EditorControl(ECTL_REDRAW, nullptr);
         break;
@@ -344,7 +351,7 @@ void FarEditorSet::openSpellingMenu()
         break;
       }
       case mSpellLive:
-        if (Opt.liveSpelling || excluded || editor->prepareSpelling()) {
+        if (Opt.liveSpelling || prepareSpelling()) {
           Opt.liveSpelling = !Opt.liveSpelling;
           SaveSettings();
           Info.EditorControl(ECTL_REDRAW, nullptr);
