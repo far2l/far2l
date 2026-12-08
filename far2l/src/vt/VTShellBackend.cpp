@@ -148,16 +148,12 @@ public:
 	{
 		std::string content;
 
-		// Sourcing directive (dot) with space trailing to avoid adding it to history
-		content+= " . ";
 		if (!user_profile.empty()) {
-			std::string profile_path = user_profile;
-			profile_path.insert(0, 1, '/');
-			profile_path.insert(0, GetMyHome());
+			std::string profile_path = GetMyHome();
+			profile_path+= '/' + user_profile;
 			if (TestPath(profile_path).Exists()) {
-				content+= "\"";
-				content+= profile_path;
-				content+= "\";. ";
+				QuoteCmdArg(profile_path);
+				content+= ". " + profile_path + '\n';
 			}
 		}
 
@@ -177,34 +173,30 @@ public:
 			s_shown_tip_exit = true;
 		}
 
-		std::string pwd_suffix;
-		const char *last_ch = cmd + strlen(cmd);
-		while (last_ch != cmd && (*last_ch == ' ' || *last_ch == '\t' || *last_ch == 0)) {
-			--last_ch;
+		std::string command_script = StrPrintf("cd \"%s\" && %s", EscapeCmdStr(cd).c_str(), cmd);
+		if (VT_CommandNeedsTerminatingNewline(cmd)) {
+			command_script+= '\n';
+		}
+		command_script+= "FARVTRESULT=$?\n";
+
+		size_t command_end = strlen(cmd);
+		while (command_end && strchr(" \t\r\n", cmd[command_end - 1])) {
+			--command_end;
+		}
+		if (!command_end || cmd[command_end - 1] != '&') { // don't update curdir in case of background command
+			std::string quoted_pwd_file = pwd_file;
+			QuoteCmdArg(quoted_pwd_file);
+			command_script+= "if [ $FARVTRESULT -eq 0 ]; then pwd >" + quoted_pwd_file + "; fi\n";
 		}
 
-		if (*last_ch != '&') { // don't update curdir in case of background command
-			pwd_suffix = StrPrintf(" && pwd >'%s'", pwd_file.c_str());
-		}
-
+		content+= "FARVTRESULT=1\n";
 		if (need_sudo) {
-			content+= Opt.SudoEnabled ? "sudo -A " : "sudo ";
-			content+= StrPrintf("sh -c \"cd \\\"%s\\\" && %s%s\"\n",
-				EscapeEscapes(EscapeCmdStr(cd)).c_str(), EscapeCmdStr(cmd).c_str(), pwd_suffix.c_str());
+			command_script+= "exit $FARVTRESULT\n";
+			QuoteCmdArg(command_script);
+			content+= Opt.SudoEnabled ? "sudo -A sh -c " : "sudo sh -c ";
+			content+= command_script + "\nFARVTRESULT=$?\n";
 		} else {
-			content+= StrPrintf("cd \"%s\" && %s%s\n",
-				EscapeCmdStr(cd).c_str(), cmd, pwd_suffix.c_str());
-		}
-
-		content+= "FARVTRESULT=$?\n"; // it will be echoed to caller from outside
-
-		// vk: seems I've lost this somewhat
-		if (need_sudo) {
-			content+= pwd_suffix;
-			content+= "exit $FARVTRESULT\"\n";
-			content+= "FARVTRESULT=$?\n"; // it will be echoed to caller from outside
-		} else {
-			content+= pwd_suffix;
+			content+= command_script;
 		}
 
 		static std::string vthook = InMyConfig("/vtcmd.sh");
@@ -233,7 +225,9 @@ public:
 	virtual std::string MakeRunScriptCommand(const std::string &script_path) const override
 	{
 		// Space prefix to avoid history
-		return " . " + EscapeCmdStr(script_path);
+		std::string quoted_script_path = script_path;
+		QuoteCmdArg(quoted_script_path);
+		return " . " + quoted_script_path;
 	}
 	virtual std::string GetCompletorConfigContent() const override
 	{
