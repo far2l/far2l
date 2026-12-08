@@ -166,7 +166,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 
 	std::string _startup_marker, _start_marker, _exit_marker;
 	std::string _host_id;
-	unsigned int _exit_code;
+	int _exit_code{-1};
 	bool _may_notify{false};
 	std::atomic<bool> _allow_osc_clipset{false};
 	std::atomic<bool> _alternate_mode{false};
@@ -359,7 +359,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		}
 	}
 
-	bool InitTerminal()
+	bool InitTerminal(FDScope &startup_slave)
 	{
 		_ws = {};
 		int fd_term = posix_openpt( O_RDWR | O_NOCTTY ); //use -1 to verify pipes fallback functionality
@@ -371,7 +371,6 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 				UpdateTerminalSize(fd_term);
 				const char *slavename = ptsname(fd_term);
 				if (slavename && *slavename) {
-					_slavename = slavename;
 					// Put the slave in non-canonical, non-echoing mode so that
 					// individual bytes reach the shell immediately (no ICANON
 					// line buffering). ISIG is deliberately left SET so that the
@@ -380,17 +379,20 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 					// for any child that does not reset termios itself (cat, sh).
 					// Interactive shells (bash) override this on startup anyway;
 					// this only covers the pre-shell window and non-shell children.
-					int fd_slave = open(slavename, O_RDWR | O_NOCTTY);
-					if (fd_slave != -1) {
+					startup_slave = open(slavename, O_RDWR | O_NOCTTY);
+					if (startup_slave.Valid()) {
+						_slavename = slavename;
+						MakeFDCloexec(startup_slave);
 						struct termios ts;
-						if (tcgetattr(fd_slave, &ts) == 0) {
+						if (tcgetattr(startup_slave, &ts) == 0) {
 							ts.c_lflag &= ~(ICANON | ECHO);
 							ts.c_iflag &= ~(IXON | ICRNL | IGNCR | INLCR);
 							ts.c_cc[VMIN] = 1;
 							ts.c_cc[VTIME] = 0;
-							tcsetattr(fd_slave, TCSANOW, &ts);
+							tcsetattr(startup_slave, TCSANOW, &ts);
 						}
-						close(fd_slave);
+					} else {
+						perror("VT: open slave for startup");
 					}
 				} else
 					perror("VT: ptsname");
@@ -441,9 +443,14 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 			} else {
 				perror("InitTerminal: tcgetattr");
 			}
-			_fd_in = fd_term;
 			_fd_out = dup(fd_term);
+			if (_fd_out == -1) {
+				perror("VT: dup PTY master");
+				CheckedCloseFD(fd_term);
+				return false;
+			}
 			MakeFDCloexec(_fd_out);
+			_fd_in = fd_term;
 		}
 
 		return true;
@@ -451,7 +458,10 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 
 	void Startup()
 	{
-		if (!InitTerminal())
+		// Keep the PTY slave open until the shell answers. On Linux, reading the
+		// master between the last slave close and the child's open can fail with EIO.
+		FDScope startup_slave;
+		if (!InitTerminal(startup_slave))
 			return;
 
 		//fprintf(stderr, "VTShell::Startup: terminal initialized\n");
@@ -463,6 +473,9 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		}
 
 		if(r == 0) return;
+
+		CheckedCloseFD(_pipes_fallback_in);
+		CheckedCloseFD(_pipes_fallback_out);
 
 		//fprintf(stderr, "VTShell::Startup: leader started\n");
 
@@ -501,6 +514,9 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 			//fprintf(stderr, "VTShell::Startup: worker is here, marker=`%s`\n", _startup_marker.c_str());
 
 			lock.WaitForWake(300);
+			if (_startup_marker.empty()) {
+				break;
+			}
 			if (!CheckLeaderAlive()) {
 				fprintf(stderr, "VTShell::Startup: %s: leader terminated unexpectedly\n", __FUNCTION__);
 				break;
@@ -529,9 +545,9 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		} else {
 			fprintf(stderr, "VTShell::Startup: %s: failed in %lu msec, marker=`%s` pid=%d\n",
 				__FUNCTION__, (unsigned long)(GetProcessUptimeMSec() - when_started), _startup_marker.c_str(), _leader_pid);
-			r = _leader_pid;
-			if (r != -1) {
-				kill(r, SIGKILL);
+			if (_leader_pid != -1) {
+				kill(_leader_pid, SIGKILL);
+				CheckLeaderAlive(true);
 			}
 			if (_output_disabled_console_handle) {
 				// let user see what it printed so far, and give hint on what is broken
@@ -1292,6 +1308,8 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		fprintf(stderr, "~VTShell this=%p\n", this);
 		StopIOReaders();
 		Shutdown();
+		CheckedCloseFD(_fd_in);
+		CheckedCloseFD(_fd_out);
 		CheckedCloseFD(_pipes_fallback_in);
 		CheckedCloseFD(_pipes_fallback_out);
 		if (_output_disabled_console_handle) {
@@ -1324,11 +1342,11 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 	bool ExecuteCommand(const char *cmd, bool force_sudo, bool may_bgnd, bool may_notify)
 	{
 		ASSERT(!_console_handle);
+		_exit_code = -1;
 		_host_id.clear();
 		CheckLeaderAlive();
 		if (_leader_pid == -1) {
 			fprintf(stderr, "%s: no leader\n", __FUNCTION__);
-			_exit_code = -1;
 			return true;
 		}
 		_may_notify = may_notify;
@@ -1343,7 +1361,11 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		_exit_marker+= ':';
 		_vta.OnStart();
 		if (!ExecuteCommandBegin(cd, cmd, force_sudo)) {
-			_exit_code = -1;
+			_start_marker.clear();
+			_exit_marker.clear();
+			MakeConsoleDisabled(false);
+			_vta.OnStop();
+			return true;
 		}
 		return ExecuteCommandCommonTail(may_bgnd);
 	}
@@ -1442,11 +1464,16 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 	bool CheckLeaderAlive(bool wait_exit = false)
 	{
 		if (_leader_pid != -1) {
-			//kill(_leader_pid, SIGKILL);
 			int status = 0;
-			if (waitpid(_leader_pid, &status, wait_exit ? 0 : WNOHANG) == _leader_pid) {
+			pid_t result;
+			do {
+				result = waitpid(_leader_pid, &status, wait_exit ? 0 : WNOHANG);
+			} while (result == -1 && errno == EINTR);
+			if (result == _leader_pid) {
 				_leader_pid = -1;
 				fprintf(stderr, "%s: exit status %d\n", __FUNCTION__, status);
+			} else if (result == -1 && errno == ECHILD) {
+				_leader_pid = -1;
 			}
 		}
 
