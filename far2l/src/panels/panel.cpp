@@ -2089,7 +2089,7 @@ bool Panel::ExecShortcutFolder(Bookmark &bookmark)
 
 			SrcPanel->Show();
 		} else {
-			if (CtrlObject->Cp()->ActivePanel->ProcessPluginEvent(FE_CLOSE, nullptr))
+			if (CtrlObject->Cp()->ActiveTab().ActivePanel->ProcessPluginEvent(FE_CLOSE, nullptr))
 				return true;
 
 			for (int I = 0; I < CtrlObject->Plugins.GetPluginsCount(); I++) {
