@@ -364,6 +364,7 @@ private:
 	void UnmarkMacroBlock();
 
 	void ProcessPasteEvent();
+	void ProcessPasteEventFromPrimary();
 
 	void AddUndoData(short Type, int StrNum, int StrPos, Edit *Line);
 	void AddUndoData(short Type, int StrNum = 0, int StrPos = 0, const wchar_t *Str = nullptr, const wchar_t *Eol = nullptr, int Length = -1);
@@ -375,10 +376,10 @@ private:
 	void HighlightAsWrapped(int Y, Edit &ShowString); // new helper function
 	int CalculateTotalLines();  // Helper to count total lines
 	int CalculateLineNumberWidth();  // Helper to calculate line number display width
+	void DrawGutterMark(int logical_line, int y, int line_num_x1);
 	int CalculateTextAreaWidth(int BaseWidth, bool ReserveScrollBar);  // Helper for text viewport width
 	void RecalculateAllWordWraps(bool SyncWordWrapState);
 	void RememberWordWrapPreferredCellPos();
-	void DrawGutterMark(int logical_line, int y, int line_num_x1);
 	// void SetStringsTable();
 	void BlockLeft();
 	void BlockRight();
@@ -389,7 +390,7 @@ private:
 	bool IsVerticalBlockEditMode() const;
 	bool ProcessVerticalBlockEditKey(FarKey Key);
 	Edit *GetStringByNumber(int DestLine);
-	static void EditorShowMsg(const wchar_t *Title, const wchar_t *Msg, const wchar_t *Name, int Percent);
+	static void EditorShowMsg(const wchar_t *Title, const wchar_t *Msg, const wchar_t *Name, int Percent, DWORD Flags = 0);
 
 	int SetBookmark(DWORD Pos);
 	int GotoBookmark(DWORD Pos);
@@ -437,6 +438,7 @@ public:
 
 	virtual int ProcessKey(FarKey Key);
 	virtual int ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent);
+	virtual int ProcessDrop(EXT_DROP_EVENT_DATA *DropEvent);
 	virtual int64_t VMProcess(MacroOpcode OpCode, void *vParam = nullptr, int64_t iParam = 0);
 
 	void KeepInitParameters();
@@ -518,8 +520,7 @@ public:
 	void FreeAllocatedData(bool FreeUndo = true);
 
 	Edit *CreateString(const wchar_t *lpwszStr, int nLength);
-	Edit *
-	InsertString(const wchar_t *lpwszStr, int nLength, Edit *pAfter = nullptr, int AfterLineNumber = -1);
+	Edit *InsertString(const wchar_t *lpwszStr, int nLength, Edit *pAfter = nullptr, int AfterLineNumber = -1);
 
 	void SetDialogParent(DWORD Sets);
 	void SetReadOnly(int NewReadOnly) { Flags.Change(FEDITOR_LOCKMODE, NewReadOnly); };
@@ -551,7 +552,12 @@ public:
 	void SetObjectColor(uint64_t Color, uint64_t SelColor, uint64_t ColorUnChanged);
 	void DrawScrollbar();
 
+	int AutoGrabToClipboard();
+
 	virtual void SetPosition(int X1, int Y1, int X2, int Y2);
+
+	InternalEditorBookMark* GetBookmark(){ return &SavePos; }
+	FARString GetLine(int row, int col, int maxlen);
 };
 
 #define POSCACHE_EDIT_PARAM4_PACK(VALUE, CP, EXPAND_TABS, TAB_SIZE)                                            \

@@ -5,7 +5,10 @@
 #include <colorer/editor/Outliner.h>
 #include <colorer/handlers/StyledRegion.h>
 #include "pcolorer.h"
+#include "SpellChecker.h"
 #include <chrono>
+#include <string>
+#include <vector>
 
 struct color
 {
@@ -65,7 +68,9 @@ class FarEditor : public LineSource
  public:
   /** Creates FAR editor instance.
    */
-  FarEditor(PluginStartupInfo* inf, ParserFactory* pf);
+  FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
+            const bool& checkStringLiterals,
+            const std::string& defaultSpellLanguage);
   /** Drops this editor */
   ~FarEditor() override = default;
 
@@ -124,13 +129,21 @@ class FarEditor : public LineSource
    * Locates a function under cursor and tries to jump to it using outliner information
    */
   void locateFunction();
+  bool prepareSpelling() const;
+  void showSpellMessage(int message, const wchar_t* detail = nullptr) const;
+  SpellChecker::Status spellingStatus(bool retry = false) const;
+  const std::string& getSpellLanguageOverride() const { return spellLanguageOverride; }
+  void setSpellLanguageOverride(std::string language) { spellLanguageOverride = std::move(language); }
+  bool getSpellAsPlainText() const { return spellAsPlainText; }
+  void setSpellAsPlainText(bool enabled) { spellAsPlainText = enabled; }
+  void correctSpelling();
 
   /** Invalidates current syntax highlighting
    */
   void updateHighlighting();
 
   /** Handle passed FAR editor event */
-  int editorEvent(int event, void* param);
+  int editorEvent(int event, void* param, bool underlineSpelling);
   /** Dispatch editor input event */
   int editorInput(const INPUT_RECORD* ir);
   bool backgroundParseTick();
@@ -144,6 +157,45 @@ class FarEditor : public LineSource
   ParserFactory* parserFactory;
   std::unique_ptr<BaseEditor> baseEditor;
 
+  struct SyntaxPreview : LineSource
+  {
+    SyntaxPreview(ParserFactory* pf, int first) : first(first), editor(pf, this) {}
+    UnicodeString* getLine(size_t n) override
+    {
+      if (n >= lines.size()) return nullptr;
+      line = UnicodeString(lines[n].data(), static_cast<int>(lines[n].size()));
+      return &line;
+    }
+
+    int first;
+    std::vector<std::wstring> lines;
+    UnicodeString line;
+    BaseEditor editor;
+  };
+
+  SpellChecker& spellChecker;
+  const bool& checkStringLiterals;
+  const std::string& defaultSpellLanguage;
+  std::string spellLanguageOverride;
+  bool spellAsPlainText = false;
+  const Region* commentRegion = nullptr;
+  const Region* stringRegion = nullptr;
+  const Region* stringContentRegion = nullptr;
+  const Region* stringEdgeRegion = nullptr;
+  struct SpellCursor {
+    int line = -1;
+    int pos = -1;
+    int totalLines = 0;
+    int wordStart = -1;
+    std::wstring word;
+    bool editing = false;
+  };
+  SpellCursor previousSpellCursor;
+
+  std::unique_ptr<SyntaxPreview> preview;
+  RegionMapper* regionMapper = nullptr;
+
+  int backparse = 0;
   int maxLineLength = 0;
   bool fullBackground = true;
 
@@ -181,13 +233,20 @@ class FarEditor : public LineSource
   std::unique_ptr<Outliner> errorOutliner;
 
   bool progressParse(int msBudget);
+  bool readEditorLine(EditorGetString& line) const;
+  void prepareSyntaxPreview(int top, int end, bool changed);
   void reloadTypeSettings();
   EditorInfo getEditorInfo() const;
   color convert(const StyledRegion* rd) const;
   bool foreDefault(const color& col) const;
   bool backDefault(const color& col) const;
   void showOutliner(Outliner* outliner);
-  void addFARColor(int lno, int s, int e, const color& col, bool add_style = true) const;
+  void addFARColor(int lno, int s, int e, const color& col, bool add_style = true,
+                   bool spellUnderline = false) const;
+  std::vector<SpellWord> eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
+                                            bool fullPlainLine = false);
+  std::vector<SpellWord> misspellings(std::wstring_view line, const LineRegion* regions,
+                                      SpellCursor* cursor, bool textChanged);
   const wchar_t* GetMsg(int msg) const;
 };
 #endif

@@ -35,6 +35,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "editor.hpp"
 #include "edit.hpp"
+#include "LinkHighlighter.hpp"
 #include "keyboard.hpp"
 #include "lang.hpp"
 #include "macroopcode.hpp"
@@ -202,6 +203,9 @@ struct MultilineSearchBuffer
 		return next;
 	}
 };
+
+static void HighlightLinkUnderCaret(Edit *Line, int RangeStart, int RangeEnd, int DrawY,
+		Edit &ScreenEdit, int CharOffset, int CellBase, int ScreenX1, int ScreenX2);
 
 static DWORD64 MakeWordWrapTailFillColor(DWORD64 color)
 {
@@ -570,6 +574,28 @@ int Editor::CalculateLineNumberWidth()
 	return LineNumWidth;
 }
 
+void Editor::DrawGutterMark(int logical_line, int y, int line_num_x1)
+{
+	if (line_num_x1 <= X1 || (!EdOpt.ShowLineNumbers && !EdOpt.ShowGutterMarks))
+		return;
+
+	const auto it = m_gutterMarks.find(logical_line);
+	if (it == m_gutterMarks.end())
+		return;
+
+	const int gx = line_num_x1 - 1;
+	uint64_t color = FarColorToReal(COL_EDITORLINENUMBER);
+	color &= ~(0x000000FFFFFF000Full | FOREGROUND_TRUECOLOR);
+	color |= it->second & (0x000000FFFFFF000Full | FOREGROUND_TRUECOLOR);
+
+	const CHAR_INFO cell{
+		{ .UnicodeChar = L'\x258d' },
+		color
+	};
+
+	ScrBuf.Write(gx, y, &cell, 1);
+}
+
 int Editor::CalculateTextAreaWidth(int BaseWidth, bool ReserveScrollBar)
 {
 	int Width = BaseWidth;
@@ -597,28 +623,6 @@ void Editor::RecalculateAllWordWraps(bool SyncWordWrapState)
 		CurPtr->RecalculateWordWrap(Width, EdOpt.TabSize);
 	}
 	m_VisualScrollbarDirty = true;
-}
-
-void Editor::DrawGutterMark(int logical_line, int y, int line_num_x1)
-{
-	if (line_num_x1 <= X1 || (!EdOpt.ShowLineNumbers && !EdOpt.ShowGutterMarks))
-		return;
-
-	const auto it = m_gutterMarks.find(logical_line);
-	if (it == m_gutterMarks.end())
-		return;
-
-	const int gx = line_num_x1 - 1;
-	uint64_t color = FarColorToReal(COL_EDITORLINENUMBER);
-	color &= ~(0x000000FFFFFF000Full | FOREGROUND_TRUECOLOR);
-	color |= it->second & (0x000000FFFFFF000Full | FOREGROUND_TRUECOLOR);
-
-	const CHAR_INFO cell{
-		{ .UnicodeChar = L'\x258d' },
-		color
-	};
-
-	ScrBuf.Write(gx, y, &cell, 1);
 }
 
 void Editor::FreeAllocatedData(bool FreeUndo)
@@ -876,6 +880,9 @@ void Editor::ShowEditor(int CurLineOnly)
 			}
 		}
 
+		// VK: todo: is it correct for dialogs?
+		Hint(X1, Y1, X2, Y2, HintEditor, HintObjectNone);
+
 		DrawScrollbar();
 
 		Edit *CurLogicalLine = TopScreen;
@@ -1076,6 +1083,13 @@ void Editor::ShowEditor(int CurLineOnly)
 	CurLine->SetOvertypeMode(Flags.Check(FEDITOR_OVERTYPE));
 	CurLine->SetCursorVisibleFlag(m_showCursor);
 	CurLine->Show();
+
+	{
+		const int CurLineScreenY = Y1 + CalcDistance(TopScreen, CurLine, -1);
+		const int CellBase = CurLine->RealPosToCell(CurLine->GetLeftPos());
+		HighlightLinkUnderCaret(CurLine, 0, CurLine->GetLength(), CurLineScreenY,
+				*CurLine, 0, CellBase, HasLineNumArea ? LineNumX1 : X1, XX2);
+	}
 
 	if (VBlockStart && VBlockSizeX > 0 && VBlockSizeY > 0) {
 		int CurScreenLine = NumLine - CalcDistance(TopScreen, CurLine, -1);
@@ -1687,6 +1701,36 @@ void Editor::ProcessPasteEvent()
 
 	Pasting--;
 	Show();
+}
+
+void Editor::ProcessPasteEventFromPrimary()
+{
+	if (!Opt.PasteFromPrimarySelection) {
+		return;
+	}
+
+	Clipboard clip;
+	if (clip.GetUseInternalClipboardState())
+		return;
+
+	if(clip.SetUseSelectionWhenPossible(1) > 0) {
+		Pasting++;
+		if (!EdOpt.PersistentBlocks && !VBlockStart)
+			DeleteBlock();
+
+		Paste();
+
+		Flags.Change(FEDITOR_MARKINGBLOCK, !VBlockStart);
+		Flags.Clear(FEDITOR_MARKINGVBLOCK);
+
+		if (!EdOpt.PersistentBlocks)
+			UnmarkBlock();
+
+		Pasting--;
+		Show();
+
+    	clip.SetUseSelectionWhenPossible(0);
+	}
 }
 
 int Editor::ProcessKey(FarKey Key)
@@ -2781,11 +2825,16 @@ int Editor::ProcessKey(FarKey Key)
 				} else {
 					int PrevMaxPos = MaxRightPos;
 					Edit *LastTopScreen = TopScreen;
+					Edit *OldCurLine = CurLine;
 					Up();
 
-					if (TopScreen == LastTopScreen)
+					if (TopScreen == LastTopScreen) {
 						ShowEditor(TRUE);
-					else
+						// without this the old caret line keeps any link highlight it had
+						// E.g. stale highlight survives vertical movement in non-wordwrap mode
+						if (OldCurLine != CurLine)
+							OldCurLine->FastShow();
+					} else
 						Show();
 
 					if (PrevMaxPos > CurLine->GetCellCurPos()) {
@@ -2811,11 +2860,15 @@ int Editor::ProcessKey(FarKey Key)
 				} else {
 					int PrevMaxPos = MaxRightPos;
 					Edit *LastTopScreen = TopScreen;
+					Edit *OldCurLine = CurLine;
 					Down();
 
-					if (TopScreen == LastTopScreen)
+					if (TopScreen == LastTopScreen) {
 						ShowEditor(TRUE);
-					else
+						// see KEY_UP comment above
+						if (OldCurLine != CurLine)
+							OldCurLine->FastShow();
+					} else
 						Show();
 					if (PrevMaxPos > CurLine->GetCellCurPos()) {
 						CurLine->SetCellCurPos(PrevMaxPos);
@@ -2981,6 +3034,21 @@ case KEY_CTRLNUMPAD3: {
 				}
 			}
 
+			return TRUE;
+		}
+
+		case KEY_CTRLNUMENTER:
+		case KEY_CTRLENTER: {
+			int Length = 0;
+			const wchar_t *Str = CurLine->GetStringAddr(Length);
+			std::vector<LinkHighlighter::LinkRange> ranges;
+			LinkHighlighter::DetectLinks(Str, (size_t)Length, ranges);
+			for (const auto &r : ranges) {
+				if (CurPos >= r.startChar && CurPos < r.startChar + r.lengthChars) {
+					LinkHighlighter::Launch(Str + r.startChar, (size_t)r.lengthChars);
+					break;
+				}
+			}
 			return TRUE;
 		}
 		case KEY_CTRLN: {
@@ -3916,6 +3984,36 @@ case KEY_CTRLNUMPAD3: {
 	}
 }
 
+int Editor::AutoGrabToClipboard ()
+{
+	int status = 0;
+
+	if (!Opt.CopyToPrimarySelection) {
+		return status;
+	}
+
+	std::wstring _s;
+	Block2Text(_s);
+
+	const wchar_t *CopyData = _s.c_str();
+	if (!CopyData || !*CopyData) return status;
+
+	Clipboard clip;
+	if(clip.SetUseSelectionWhenPossible(1) > 0) {
+		if (clip.Open()) {
+			clip.Copy(CopyData);
+			clip.Close();
+		}
+		clip.SetUseSelectionWhenPossible(0);
+	}
+
+	if (CopyData) {
+		status = 1;
+	}
+
+	return status;
+}
+
 static bool AltDown(const MOUSE_EVENT_RECORD *MouseEvent)
 {
 	return (MouseEvent->dwControlKeyState & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
@@ -3931,6 +4029,10 @@ int Editor::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 			&& (MouseEvent->dwButtonState & FROM_LEFT_1ST_BUTTON_PRESSED) != 0) {
 		WINPORT(BeginConsoleAdhocQuickEdit)();
 		return TRUE;
+	}
+
+	if ((MouseEvent->dwButtonState & FROM_LEFT_1ST_BUTTON_PRESSED) == 0) {
+		if (MouseSelStartingLine!= -1 && (VBlockStart || BlockStart)) AutoGrabToClipboard();
 	}
 
 	if ((MouseEvent->dwButtonState & FROM_LEFT_1ST_BUTTON_PRESSED) == 0 && !IsMouseButtonPressed()) {
@@ -4081,6 +4183,8 @@ int Editor::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 			if (EditorPrevClickCount == 2) // Double-click
 			{
 				ProcessKey(KEY_OP_SELWORD);
+
+				AutoGrabToClipboard();
 			}
 			else if (EditorPrevClickCount >= 3) // Triple-click (and more)
 			{
@@ -4091,6 +4195,8 @@ int Editor::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 					BlockStartLine = NumLine;
 				}
 				EditorPrevClickCount = 0; // Reset to avoid re-triggering
+
+				AutoGrabToClipboard();
 			}
 			Show();
 		}
@@ -4098,7 +4204,10 @@ int Editor::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 
 	if (MouseEvent->dwButtonState == FROM_LEFT_2ND_BUTTON_PRESSED
 			&& (MouseEvent->dwEventFlags & (DOUBLE_CLICK | MOUSE_MOVED | MOUSE_HWHEELED | MOUSE_WHEELED)) == 0) {
-		ProcessPasteEvent();
+		if (Opt.PasteFromPrimarySelection)
+			ProcessPasteEventFromPrimary();
+		else
+			ProcessPasteEvent();
 	}
 
 	return TRUE;
@@ -4379,6 +4488,60 @@ bool Editor::GetVisualLineHighlightCells(int LineNumber, int VisualLine, int Ran
 	return CellX1 <= CellX2;
 }
 
+// Underlines and recolors the link under the caret, if any, the same way the viewer
+// highlights its currently focused link.
+static void HighlightLinkUnderCaret(Edit *Line, int RangeStart, int RangeEnd, int DrawY,
+		Edit &ScreenEdit, int CharOffset, int CellBase, int ScreenX1, int ScreenX2)
+{
+	int Length = 0;
+	const wchar_t *Str = Line->GetStringAddr(Length);
+	const int LineCurPos = Line->GetCurPos();
+
+	std::vector<LinkHighlighter::LinkRange> ranges;
+	LinkHighlighter::DetectLinks(Str, (size_t)Length, ranges);
+
+	for (const auto &r : ranges) {
+		if (LineCurPos < r.startChar || LineCurPos >= r.startChar + r.lengthChars) {
+			continue;
+		}
+
+		const int segStart = std::max(r.startChar, RangeStart);
+		const int segEnd = std::min(r.startChar + r.lengthChars, RangeEnd);
+		if (segStart >= segEnd) {
+			return;
+		}
+
+		const int startX = std::clamp(
+			ScreenX1 + ScreenEdit.RealPosToCell(segStart - CharOffset) - CellBase,
+			ScreenX1, ScreenX2
+		);
+		const int endX = std::clamp(
+			ScreenX1 + ScreenEdit.RealPosToCell(segEnd - CharOffset) - 1 - CellBase,
+			ScreenX1, ScreenX2
+		);
+		if (startX > endX) {
+			return;
+		}
+
+		const int segmentLength = endX - startX + 1;
+		std::vector<CHAR_INFO> buffer(segmentLength);
+		GetText(startX, DrawY, endX, DrawY, buffer.data(), segmentLength * (int)sizeof(CHAR_INFO));
+
+		bool changed = false;
+		for (auto &cell : buffer) {
+			DWORD64 newAttr = LinkHighlighter::ApplyLinkColor(cell.Attributes | COMMON_LVB_UNDERSCORE, false);
+			if (newAttr != cell.Attributes) {
+				cell.Attributes = newAttr;
+				changed = true;
+			}
+		}
+		if (changed) {
+			PutText(startX, DrawY, endX, DrawY, buffer.data());
+		}
+		return;
+	}
+}
+
 bool Editor::RenderVisualLine(int LineNumber, int VisualLine, int DrawX1, int DrawY, int DrawX2)
 {
 	Edit *CurLogicalLine = GetStringByNumber(LineNumber);
@@ -4507,6 +4670,11 @@ bool Editor::RenderVisualLine(int LineNumber, int VisualLine, int DrawX1, int Dr
 		ShowString.Show();
 	} else {
 		ShowString.FastShow();
+	}
+
+	if (CurLogicalLine == CurLine) {
+		HighlightLinkUnderCaret(CurLogicalLine, VisualLineStart, VisualLineEnd, DrawY,
+				ShowString, VisualLineStart, 0, TextX1, DrawX2);
 	}
 
 	if (has_tail_fill_color) {
@@ -5360,6 +5528,7 @@ BOOL Editor::Search(int Next)
 		EcoString::sDebugPrintStats("search started");
 		const DWORD StartTime = WINPORT(GetTickCount)();
 		int StartLine = NumLine;
+		bool ProgressShown = false;
 		int regexpSearchOffset = -1;
 		wakeful W;
 
@@ -5376,7 +5545,9 @@ BOOL Editor::Search(int Next)
 				SetCursorType(FALSE, -1);
 				int Total = ReverseSearch ? StartLine : NumLastLine - StartLine;
 				int Current = abs(NewNumLine - StartLine);
-				EditorShowMsg(Msg::EditSearchTitle, Msg::EditSearchingFor, strMsgStr, ToPercent64(Current, Total));
+				EditorShowMsg(Msg::EditSearchTitle, Msg::EditSearchingFor, strMsgStr, ToPercent64(Current, Total),
+						ProgressShown ? MSG_KEEPBACKGROUND : 0);
+				ProgressShown = true;
 
 				if (CheckForEscSilent()) {
 					if (ConfirmAbortOp()) {
@@ -7486,6 +7657,7 @@ int Editor::EditorControl(int Command, void *Param)
 				Info->CodePage = m_codepage;
 				Info->WindowX = X1;
 				Info->WindowY = Y1;
+				Info->StartX = X1 + CalculateLineNumberWidth();
 				if (m_bWordWrap)
 				{
 					// For plugins (e.g., Colorer) to correctly process long lines that are wrapped,
@@ -7500,6 +7672,18 @@ int Editor::EditorControl(int Command, void *Param)
 				return TRUE;
 			}
 
+			_ECTLLOG(SysLog(L"Error: !Param"));
+			return FALSE;
+		}
+		case ECTL_GETRECT: {
+			if (Param) {
+				SMALL_RECT &Rect = *reinterpret_cast<PSMALL_RECT>(Param);
+				Rect.Left = static_cast<SHORT>(X1);
+				Rect.Top = static_cast<SHORT>(Y1);
+				Rect.Right = static_cast<SHORT>(X2);
+				Rect.Bottom = static_cast<SHORT>(Y2);
+				return TRUE;
+			}
 			_ECTLLOG(SysLog(L"Error: !Param"));
 			return FALSE;
 		}
@@ -8778,7 +8962,7 @@ void Editor::SetSavePosMode(int SavePos, int SaveShortPos)
 		EdOpt.SaveShortPos = SaveShortPos;
 }
 
-void Editor::EditorShowMsg(const wchar_t *Title, const wchar_t *Msg, const wchar_t *Name, int Percent)
+void Editor::EditorShowMsg(const wchar_t *Title, const wchar_t *Msg, const wchar_t *Name, int Percent, DWORD Flags)
 {
 	FARString strProgress;
 
@@ -8799,7 +8983,7 @@ void Editor::EditorShowMsg(const wchar_t *Title, const wchar_t *Msg, const wchar
 		strProgress+= strTmp;
 	}
 
-	Message(0, 0, Title, Msg, Name, strProgress.IsEmpty() ? nullptr : strProgress.CPtr());
+	Message(Flags, 0, Title, Msg, Name, strProgress.IsEmpty() ? nullptr : strProgress.CPtr());
 	PreRedrawItem preRedrawItem = PreRedraw.Peek();
 	preRedrawItem.Param.Param1 = (void *)Title;
 	preRedrawItem.Param.Param2 = (void *)Msg;
@@ -9157,12 +9341,28 @@ void Editor::DrawScrollbar()
 			XX2 = X2 - (ScrollBarEx(X2, Y1, Y2 - Y1 + 1,
 					NumLine - CalcDistance(TopScreen, CurLine, -1), NumLastLine) ? 1 : 0);
 		}
+		Hint(X2, Y1, X2, Y2, HintEditor, HintScrollBar);
 	}
 	else
 	{
 		// Ensure XX2 is set even if scrollbar is off, especially for word wrap calculations
 		XX2 = X2;
 	}
+}
+
+FARString Editor::GetLine(int row, int col, int maxlen)
+{
+	int Len2 = 0;
+	Edit *line = GetStringByNumber(row);
+	if (!line) return L"";
+
+	std::wstring s = line->GetString();
+	Len2 = s.length(); // line->GetStringLength();
+	if (col >= Len2) return L"";
+	if (col + maxlen > Len2) maxlen = Len2 - col;
+	FARString x(s.c_str() + col);
+	if ((int)x.GetLength() > maxlen) x.Truncate(maxlen);
+	return x;
 }
 
 void Editor::BeginBulkLoad()
@@ -9177,4 +9377,23 @@ void Editor::EndBulkLoad()
 	m_LineCountDirty = true;
 	fprintf(stderr, "* Editor: load took %lu msec\n", (unsigned long)(GetProcessUptimeMSec() - m_BulkLoadStartTime));
 	EcoString::sDebugPrintStats("loaded");
+}
+
+int Editor::ProcessDrop(EXT_DROP_EVENT_DATA *DropEvent) {
+	if (!DropEvent->Text || DropEvent->X < 0 || DropEvent->Y < 0) return FALSE;
+
+	// move cursor to mouse position
+	MouseTarget target;
+	if (ComputeMouseTarget(DropEvent->X, DropEvent->Y, target)) {
+		ApplyMouseTarget(target, false, false, true);
+	}
+
+	// then paste
+	wchar_t* buf = DropEvent->Text;
+	BeginBulkLoad();
+	for(; *buf; ++buf) ProcessKey(*buf);
+	EndBulkLoad();
+	TextChanged(1);
+	Show();
+	return TRUE;
 }
