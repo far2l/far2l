@@ -296,27 +296,26 @@ static std::vector<std::wstring> GetBookmarksList()
 	int I;
 	std::vector<std::wstring> r;
 
-	for (I = 0;; I++) {
+	for (I = 0; I < BookmarkHotkeyCount; I++) {
 		FARString strFolderName, strPlugin;
 		FARString strValueName;
 		FARString strName;
-		b.Get(I, &strFolderName, &strPlugin);
+		BookmarkList bb = b.Get(I /*, &strFolderName, &strPlugin*/);
 
-		if (strFolderName.IsEmpty()) {
-			strFolderName = strPlugin.IsEmpty() ? Msg::ShortcutNone : Msg::ShortcutPlugin;
-		}
+		if (bb.size() == 0) continue;
 
-		if (I < 10) {
-			strName.Format(L"%-35.35ls %ls+&%d", strFolderName.CPtr(), Msg::RightCtrl.CPtr(), I);
-		} else {
+		for(size_t j = 0; j < bb.size(); ++j) {
+			strFolderName = bb[j].ExpandedPath();
+			strPlugin = bb[j].Plugin;
+			strName = bb[j].Name;
+		
+			if (strFolderName.IsEmpty()) {
+				strFolderName = strPlugin.IsEmpty() ? Msg::ShortcutNone : Msg::ShortcutPlugin;
+			}
+
 			strName.Format(L"%-35.35ls", strFolderName.CPtr());
+			r.push_back(strName.GetWide());
 		}
-
-		if (I >= 10 && strFolderName == Msg::ShortcutNone) {
-			break;
-		}
-
-		r.push_back(strName.GetWide());
 	}
 	return r;
 }
