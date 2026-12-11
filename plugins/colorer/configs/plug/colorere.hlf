@@ -278,6 +278,7 @@ is accepted if any selected dictionary recognizes it. #Use the system locale#
 takes the language from far2l's locale. If it specifies no language,
 FarColorer checks #LANG#, then falls back to #en_US#.
 
+@??Exclusions
   #8 Spelling exclusions...#
     Enter a comma-separated list of Far masks. Masks match the file name
 without its directory. For example, #*.log,*.log[.-][0-9]*# covers
@@ -291,7 +292,8 @@ field and press #OK# to remove the exclusions.
 
     #1.# In either list ~3 Dictionaries...~@??Dictionaries@
 and ~7 Default dictionaries...~@??DefDictionaries@,
-press #Enter# or click a row to use that choice alone.
+press #Enter# or click a checked row to keep the current selection.
+Choosing an unchecked row directly uses that choice alone.
 To use several dictionaries, toggle their checkmarks with #Space#, then
 press #Enter# or click to save the checked set. #Esc# cancels changes.
 Unavailable dictionaries are marked. Reopen the list after installing one
@@ -310,12 +312,12 @@ the #AltS# key and Mouse right click #MsRClick#:
  #[KeyMacros/Editor/AltS]#
  #Description=Spellcheck Current Word Corrections#
  #DisableOutput=1#
- #Sequence=F11 $if(menu.select("Spell checking",0)>0) Enter 1 $else Esc $end#
+ #Sequence=F11 $if(menu.select("Spell checking",2)>0) Enter 1 $else Esc $end#
 
  #[KeyMacros/Editor/MsRClick]#
  #Description=Spellcheck by Right Mouse Click#
  #DisableOutput=1#
- #Sequence=MsLClick F11 $if(menu.select("Spell checking",0)>0) Enter 1 $else Esc $end#
+ #Sequence=MsLClick F11 $if(menu.select("Spell checking",2)>0) Enter 1 $else Esc $end#
 
     After restarting far2l macros will be available for use.
 

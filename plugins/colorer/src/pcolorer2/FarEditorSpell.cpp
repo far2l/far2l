@@ -97,83 +97,63 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
   }
   const auto* type = getFileType();
   const auto& typeName = type ? type->getName() : defaultType;
-  const bool plain = spellAsPlainText || typeName == textType || typeName == defaultType;
-  const bool markdown = typeName == markdownType;
-  const bool checkProse = markdown || typeName == htmlType || typeName == phpType || typeName == texType;
   const int lineLength = static_cast<int>(line.size());
   const int length = maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
-  std::vector<unsigned char> prose;
-  if (!plain) {
-    if (markdown) {
-      prose.resize(length, true);
-    }
-    for (auto span = regions; span; span = span->next) {
-      if (span->special) {
-        continue;
-      }
-      const int start = std::clamp(span->start, 0, length);
-      const int end = span->end == -1 ? length : std::clamp(span->end, start, length);
-      if (start == end) {
-        continue;
-      }
-      bool check = (checkProse && documentProse(*span, typeName)) ||
-                   (!markdown && span->region && commentRegion && span->region->hasParent(commentRegion));
-      if (checkStringLiterals && !markdown && span->region && stringRegion &&
-          span->region->hasParent(stringRegion)) {
-        const auto& name = span->region->getName();
-        const UnicodeString stringContentName("def:StringContent");
-        const UnicodeString stringEdgeName("def:StringEdge");
-        const UnicodeString regexSchemeSuffix(":RE");
-        const bool stringContent = stringContentRegion && span->region->hasParent(stringContentRegion);
-        const bool stringEdge = stringEdgeRegion && span->region->hasParent(stringEdgeRegion);
-        const bool regex = span->scheme && span->scheme->getName() &&
-                           span->scheme->getName()->endsWith(regexSchemeSuffix);
-        const bool excluded = stringContent || stringEdge || name == stringContentName ||
-                              name == stringEdgeName || regex;
-        check = !excluded;
-      }
-      if (prose.empty()) {
-        if (!check) {
-          continue;
-        }
-        prose.resize(length);
-      }
-      std::fill(prose.begin() + start, prose.begin() + end, check);
-    }
-    if (prose.empty()) {
-      return {};
-    }
+  std::vector<SpellWord> words;
+  if (spellAsPlainText || typeName == textType || typeName == defaultType) {
+    appendSpellWords(words, line, fullPlainLine ? line.size() : length);
+    return words;
   }
 
-  std::vector<SpellWord> words;
-  if (plain) {
-    words = spellWords(line, fullPlainLine ? line.size() : length);
+  const bool markdown = typeName == markdownType;
+  const bool checkProse = markdown || typeName == htmlType || typeName == phpType || typeName == texType;
+  std::vector<unsigned char> prose;
+  if (markdown) {
+    prose.resize(length, true);
   }
-  else {
-    // Treat excluded syntax spans (including source escapes) as word
-    // boundaries. Tokenize each eligible run separately, then translate its
-    // offsets back to the original line for painting and cursor handling.
-    for (size_t start = 0; start < prose.size();) {
-      while (start < prose.size() && !prose[start]) {
-        ++start;
-      }
-      const auto nextRun = std::find(prose.begin() + start, prose.end(), 0);
-      const size_t end = static_cast<size_t>(nextRun - prose.begin());
-      if (start < end) {
-        // Keep the rest of the source available as lookahead when the run
-        // reaches the scan limit. A word continuing past the limit is then
-        // skipped by spellWords instead of checked as a truncated prefix.
-        const bool reachesScanLimit = end == prose.size();
-        const auto run = reachesScanLimit ? line.substr(start) : line.substr(start, end - start);
-        auto runWords = spellWords(run, end - start);
-        for (auto& word : runWords) {
-          word.start += start;
-          word.end += start;
-          words.push_back(word);
-        }
-      }
-      start = end;
+  for (auto span = regions; span; span = span->next) {
+    if (span->special) {
+      continue;
     }
+    const int start = std::clamp(span->start, 0, length);
+    const int end = span->end == -1 ? length : std::clamp(span->end, start, length);
+    if (start == end) {
+      continue;
+    }
+    bool check = (checkProse && documentProse(*span, typeName)) ||
+                 (!markdown && span->region && commentRegion && span->region->hasParent(commentRegion));
+    if (checkStringLiterals && !markdown && span->region && stringRegion &&
+        span->region->hasParent(stringRegion)) {
+      const auto& name = span->region->getName();
+      const UnicodeString stringContentName("def:StringContent");
+      const UnicodeString stringEdgeName("def:StringEdge");
+      const UnicodeString regexSchemeSuffix(":RE");
+      const bool stringContent = stringContentRegion && span->region->hasParent(stringContentRegion);
+      const bool stringEdge = stringEdgeRegion && span->region->hasParent(stringEdgeRegion);
+      const bool regex = span->scheme && span->scheme->getName() &&
+                         span->scheme->getName()->endsWith(regexSchemeSuffix);
+      check = !(stringContent || stringEdge || name == stringContentName ||
+                name == stringEdgeName || regex);
+    }
+    if (!check && prose.empty()) {
+      continue;
+    }
+    if (prose.empty()) {
+      prose.resize(length);
+    }
+    std::fill(prose.begin() + start, prose.begin() + end, check);
+  }
+
+  for (size_t start = 0; start < prose.size();) {
+    start = std::find(prose.begin() + start, prose.end(), 1) - prose.begin();
+    if (start == prose.size()) {
+      break;
+    }
+    const size_t end = std::find(prose.begin() + start, prose.end(), 0) - prose.begin();
+    // Syntax gaps end a run. At the scan limit, keep lookahead to skip partial words.
+    const auto run = end == prose.size() ? line.substr(start) : line.substr(start, end - start);
+    appendSpellWords(words, run, end - start, start);
+    start = end;
   }
   return words;
 }

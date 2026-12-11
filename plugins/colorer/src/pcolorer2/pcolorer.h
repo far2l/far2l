@@ -97,7 +97,6 @@ enum {
   mSpellPartialStatus,
   mSpellUnavailableLabel,
   mSpellHistorySaveFailed,
-  mSpellMarkedPrompt,
   mSpellEditorOnly,
   mSpellStringLiterals,
   mSpellPlainText,
@@ -105,7 +104,8 @@ enum {
   mSpellAllFilesGroup,
   mSpellExcludedByMask,
   mSpellExcludeMask,
-  mSpellExcludeMaskPrompt
+  mSpellExcludeMaskPrompt,
+  mSpellExcludeMaskTitle
 };
 
 uUnicodeString GetConfigPath(const UnicodeString& sub);

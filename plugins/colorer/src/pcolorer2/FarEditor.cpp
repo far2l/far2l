@@ -729,6 +729,8 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     bool vertCrossDone = false;
 
     if (drawSyntax) {
+      // Keep the syntax colors for misspellings on later wrapped rows.
+      const int syntaxEnd = typos.empty() ? visibleEnd : std::max(visibleEnd, typos.back().end);
       for (; l1; l1 = l1->next) {
         if (l1->special) {
           continue;
@@ -736,7 +738,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
         if (l1->start == l1->end) {
           continue;
         }
-        if (l1->start > ei.LeftPos + ei.WindowSizeX) {
+        if (l1->start > syntaxEnd) {
           continue;
         }
         if (l1->end != -1 && l1->end < ei.LeftPos - ei.WindowSizeX) {

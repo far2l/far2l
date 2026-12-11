@@ -2,6 +2,7 @@
 #define PCOLORER_SPELLCHECKER_H
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,7 +13,8 @@ struct SpellWord
   int end;
 };
 
-std::vector<SpellWord> spellWords(std::wstring_view text, size_t limit = std::wstring_view::npos);
+void appendSpellWords(std::vector<SpellWord>& words, std::wstring_view text, size_t limit,
+                      size_t offset = 0);
 
 class SpellChecker
 {
@@ -32,10 +34,8 @@ class SpellChecker
  private:
   struct Enchant;
   std::unique_ptr<Enchant> enchant;
-  std::string language;
+  std::optional<std::string> language;
   std::vector<std::string> unavailable;
-  Status status = Status::LibraryUnavailable;
-  bool attempted = false;
 };
 
 #endif

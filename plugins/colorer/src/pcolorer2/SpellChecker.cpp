@@ -78,10 +78,9 @@ bool loadSymbol(void* library, Function& function, const char* name)
 }
 }
 
-std::vector<SpellWord> spellWords(std::wstring_view text, size_t limit)
+void appendSpellWords(std::vector<SpellWord>& words, std::wstring_view text, size_t limit, size_t offset)
 {
   limit = std::min(limit, text.size());
-  std::vector<SpellWord> words;
   for (size_t pos = 0; pos < limit;) {
     if (!isLetter(text[pos])) {
       ++pos;
@@ -108,10 +107,9 @@ std::vector<SpellWord> spellWords(std::wstring_view text, size_t limit)
     else if (pos <= limit && pos - start <= 128 &&
              (start == 0 || (!std::iswdigit(text[start - 1]) && text[start - 1] != L'_')) &&
              (pos == text.size() || (!std::iswdigit(text[pos]) && text[pos] != L'_'))) {
-      words.push_back({static_cast<int>(start), static_cast<int>(pos)});
+      words.push_back({static_cast<int>(offset + start), static_cast<int>(offset + pos)});
     }
   }
-  return words;
 }
 
 struct SpellChecker::Enchant
@@ -217,33 +215,34 @@ std::vector<std::string> SpellChecker::listDictionaries() const
 
 SpellChecker::Status SpellChecker::prepare(std::string_view newLanguage, bool retry)
 {
-  const bool allAvailable = status == Status::Ready && unavailable.empty();
-  if (attempted && language == newLanguage && (!retry || allAvailable)) {
-    return status;
-  }
-  language = newLanguage;
-  attempted = true;
-  unavailable.clear();
-  if (enchant) {
-    // Keep provider modules loaded across language changes and dictionary retries.
-    enchant->clearDictionaries();
-  }
-  else {
-    auto backend = std::make_unique<Enchant>();
-    if (!backend->load()) {
-      return status = Status::LibraryUnavailable;
-    }
-    enchant = std::move(backend);
-  }
-  for (const auto& tag : dictionaryTags(language)) {
-    if (auto* dict = enchant->requestDict(enchant->broker, tag.c_str())) {
-      enchant->dictionaries.push_back(dict);
+  const bool allAvailable = enchant && !enchant->dictionaries.empty() && unavailable.empty();
+  if (!language || *language != newLanguage || (retry && !allAvailable)) {
+    language = newLanguage;
+    unavailable.clear();
+    if (enchant) {
+      // Keep provider modules loaded across language changes and dictionary retries.
+      enchant->clearDictionaries();
     }
     else {
-      unavailable.push_back(tag);
+      auto backend = std::make_unique<Enchant>();
+      if (!backend->load()) {
+        return Status::LibraryUnavailable;
+      }
+      enchant = std::move(backend);
+    }
+    for (const auto& tag : dictionaryTags(*language)) {
+      if (auto* dict = enchant->requestDict(enchant->broker, tag.c_str())) {
+        enchant->dictionaries.push_back(dict);
+      }
+      else {
+        unavailable.push_back(tag);
+      }
     }
   }
-  return status = enchant->dictionaries.empty() ? Status::DictionaryUnavailable : Status::Ready;
+  if (!enchant) {
+    return Status::LibraryUnavailable;
+  }
+  return enchant->dictionaries.empty() ? Status::DictionaryUnavailable : Status::Ready;
 }
 
 int SpellChecker::check(std::wstring_view word)
