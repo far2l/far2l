@@ -191,25 +191,6 @@ class FarEditor : public LineSource
     BaseEditor editor;
   };
 
-  SpellChecker& spellChecker;
-  const bool& checkStringLiterals;
-  const std::string& defaultSpellLanguage;
-  std::string spellLanguageOverride;
-  bool spellAsPlainText = false;
-  const Region* commentRegion = nullptr;
-  const Region* stringRegion = nullptr;
-  const Region* stringContentRegion = nullptr;
-  const Region* stringEdgeRegion = nullptr;
-  struct SpellCursor {
-    int line = -1;
-    int pos = -1;
-    int totalLines = 0;
-    int wordStart = -1;
-    std::wstring word;
-    bool editing = false;
-  };
-  SpellCursor previousSpellCursor;
-
   std::unique_ptr<SyntaxPreview> preview;
   RegionMapper* regionMapper = nullptr;
 

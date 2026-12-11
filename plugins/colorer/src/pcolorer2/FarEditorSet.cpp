@@ -124,6 +124,7 @@ bool saveSpellFileOption(const std::string& historyPath, const std::string& sect
   }
   return value.empty() ? !saved.HasKey(section, name) : saved.GetString(section, name) == value;
 }
+}
 
 FarEditorSet::FarEditorSet()
 {
