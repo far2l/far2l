@@ -2157,8 +2157,6 @@ static void DoScanTree(HANDLE hDlg, FARString &strRoot, GitIgnoreFilter *gitIgno
 			strCurRoot = strRoot;
 		}
 
-		if (gitIgnore)
-			gitIgnore->SetSearchRoot(strCurRoot.GetMB(), recursive);
 		ScTree.SetFindPath(strCurRoot, L"*");
 		itd.SetFindMessage(strCurRoot);
 		FAR_FIND_DATA_EX FindData;
@@ -2795,7 +2793,7 @@ FindFiles::FindFiles()
 		Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 		v.PluginMode = ActivePanel->GetMode() == PLUGIN_PANEL && ActivePanel->IsVisible();
 		strSearchFromRoot = Msg::SearchFromRootFolder;
-		const bool gitAvailable = GitIgnoreFilter::IsAvailable();
+		const bool gitAvailable = true;
 		const wchar_t *MasksHistoryName = L"Masks", *TextHistoryName = L"SearchText";
 		const wchar_t *HexMask = L"HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH";
 		std::wstring VSeparator(Rows + 2, BoxSymbols[BS_V1]);
@@ -2850,10 +2848,6 @@ FindFiles::FindFiles()
 		FarList l = {ARRAYSIZE(li), li};
 		FindAskDlg[FAD_COMBOBOX_WHERE].ListItems = &l;
 
-		if (v.PluginMode || !gitAvailable) {
-			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Flags|= DIF_DISABLE;
-			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected = BSTATE_UNCHECKED;
-		}
 		if (v.PluginMode) {
 			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Flags|= DIF_DISABLE;
 			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected = BSTATE_UNCHECKED;
