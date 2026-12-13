@@ -318,7 +318,7 @@ struct Vars
 		FindPositionChanged = false;
 		Finalized = false;
 		PluginMode = false;
-		RespectGitIgnore = false;
+		RespectGitIgnore = Opt.FindOpt.RespectGitIgnore;
 	}
 };
 
@@ -711,6 +711,10 @@ static LONG_PTR WINAPI MainDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 					return FileMaskForFindFile.Set(Mask, 0);
 				}
 				case FAD_BUTTON_DRIVE: {
+					if (!v->PluginMode) {
+						v->RespectGitIgnore =
+								SendDlgMessage(hDlg, DM_GETCHECK, FAD_CHECKBOX_GITIGNORE, 0) == BSTATE_CHECKED;
+					}
 					IsRedrawFramesInProcess++;
 					CtrlObject->Cp()->ActiveTab().ActivePanel->ChangeDisk();
 					// Ну что ж, раз пошла такая пьянка рефрешить фреймы
@@ -724,6 +728,9 @@ static LONG_PTR WINAPI MainDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 					item.Item.Text = strSearchFromRoot;
 					SendDlgMessage(hDlg, DM_LISTUPDATE, FAD_COMBOBOX_WHERE, (LONG_PTR)&item);
 					v->PluginMode = CtrlObject->Cp()->ActiveTab().ActivePanel->GetMode() == PLUGIN_PANEL;
+					SendDlgMessage(hDlg, DM_ENABLE, FAD_CHECKBOX_GITIGNORE, !v->PluginMode);
+					SendDlgMessage(hDlg, DM_SETCHECK, FAD_CHECKBOX_GITIGNORE,
+							!v->PluginMode && v->RespectGitIgnore ? BSTATE_CHECKED : BSTATE_UNCHECKED);
 					SendDlgMessage(hDlg, DM_ENABLE, FAD_CHECKBOX_DIRS, v->PluginMode ? FALSE : TRUE);
 					item.ItemIndex = FADC_ALLDISKS;
 					SendDlgMessage(hDlg, DM_LISTGETITEM, FAD_COMBOBOX_WHERE, (LONG_PTR)&item);
@@ -2107,6 +2114,25 @@ static void DoScanTree(HANDLE hDlg, FARString &strRoot, GitIgnoreFilter *gitIgno
 {
 	const bool recursive = SearchMode != FINDAREA_CURRENT_ONLY && SearchMode != FINDAREA_INPATH;
 	ScanTree ScTree(FALSE, recursive, Opt.FindOpt.FindSymLinks);
+
+	ScanTree::ExcludeEntry exclude;
+	if (gitIgnore) {
+		exclude = [gitIgnore, lastParent = FARString{}, inRepository = false]
+				(const FARString &parent, const FAR_FIND_DATA_EX &entry) mutable {
+			if (StopFlag)
+				return false;
+			if (parent != lastParent) {
+				lastParent = parent;
+				inRepository = gitIgnore->SetDirectory(parent.GetMB());
+			}
+			if (!inRepository)
+				return false;
+			const bool directory = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+					&& !(entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+			return gitIgnore->IsIgnored(entry.strFileName.GetMB(), directory);
+		};
+	}
+
 	FARString strSelName;
 	DWORD FileAttr;
 
@@ -2139,7 +2165,7 @@ static void DoScanTree(HANDLE hDlg, FARString &strRoot, GitIgnoreFilter *gitIgno
 		FARString strFullName;
 		FARString excludedSubtree;
 
-		while (!StopFlag && ScTree.GetNextName(&FindData, strFullName)) {
+		while (!StopFlag && ScTree.GetNextName(&FindData, strFullName, exclude) && !StopFlag) {
 			// WINPORT(Sleep)(0);
 			while (PauseFlag)
 				WINPORT(Sleep)(10);
@@ -2166,10 +2192,6 @@ static void DoScanTree(HANDLE hDlg, FARString &strRoot, GitIgnoreFilter *gitIgno
 					AddEndSlash(excludedSubtree);
 				}
 			};
-			if (gitIgnore && gitIgnore->IsIgnored(strFullName.GetMB())) {
-				excludeDirectory();
-				continue;
-			}
 			bool bContinue = false;
 
 			while (!StopFlag) {
@@ -2312,16 +2334,12 @@ static void ScanPluginTree(HANDLE hDlg, HANDLE hPlugin, DWORD Flags, int &Recurs
 	RecurseLevel--;
 }
 
-static void DoPrepareFileList(HANDLE hDlg, bool respectGitIgnore, std::string &gitIgnoreWarning)
+static void DoPrepareFileList(HANDLE hDlg, bool respectGitIgnore)
 {
 	ThreadedWorkQueuePtrScope wqs(pWorkQueue);
 	std::unique_ptr<GitIgnoreFilter> gitIgnore;
-	if (respectGitIgnore) {
-		gitIgnore.reset(new GitIgnoreFilter([] { return StopFlag.load(); }, [&gitIgnoreWarning](const std::string &root) {
-			if (gitIgnoreWarning.empty())
-				gitIgnoreWarning = root;
-		}));
-	}
+	if (respectGitIgnore)
+		gitIgnore.reset(new GitIgnoreFilter);
 	FARString strRoot;
 	CtrlObject->CmdLine->GetCurDir(strRoot);
 
@@ -2428,7 +2446,7 @@ public:
 				DoPreparePluginList(hDlg);
 				fprintf(stderr, "ThreadProc: plugin: list prepared\n");
 			} else {
-				DoPrepareFileList(hDlg, RespectGitIgnore, GitIgnoreWarning);
+				DoPrepareFileList(hDlg, RespectGitIgnore);
 			}
 			fprintf(stderr, "ThreadProc: file listed\n", msec);
 			msec = GetProcessUptimeMSec() - msec;
@@ -2798,7 +2816,7 @@ FindFiles::FindFiles()
 			{DI_CHECKBOX,  5,       Y + 1, 0,       Y + 1, {}, 0,               Msg::FindFileCase},
 			{DI_CHECKBOX,  5,       Y + 2, 0,       Y + 2, {}, 0,               Msg::FindFileWholeWords},
 			{DI_CHECKBOX,  5,       Y + 3, 0,       Y + 3, {}, 0,               Msg::SearchForHex},
-			{DI_CHECKBOX,  5,       Y + 4, 0,       Y + 4, {Opt.FindOpt.RespectGitIgnore}, 0,               Msg::FindRespectGitIgnore},
+			{DI_CHECKBOX,  5,       Y + 4, 0,       Y + 4, {v.RespectGitIgnore}, 0,               Msg::FindRespectGitIgnore},
 			{DI_CHECKBOX,  Mid + 2, Y,     0,       Y,     {UseFilter ? BSTATE_CHECKED : BSTATE_UNCHECKED}, DIF_AUTOMATION,  Msg::FindUseFilter},
 			{DI_CHECKBOX,  Mid + 2, Y + 1, 0,       Y + 1, {}, 0,               Msg::FindArchives},
 			{DI_CHECKBOX,  Mid + 2, Y + 2, 0,       Y + 2, {}, 0,               Msg::FindFolders},
@@ -2837,6 +2855,8 @@ FindFiles::FindFiles()
 			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected = BSTATE_UNCHECKED;
 		}
 		if (v.PluginMode) {
+			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Flags|= DIF_DISABLE;
+			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected = BSTATE_UNCHECKED;
 			PluginLocker Lock;
 			OpenPluginInfo Info;
 			CtrlObject->Plugins.GetOpenPluginInfo(ActivePanel->GetPluginHandle(), &Info);
@@ -2905,8 +2925,10 @@ FindFiles::FindFiles()
 			Opt.FindOpt.RespectGitIgnore = v.RespectGitIgnore;
 
 		if (!v.PluginMode) {
+			v.RespectGitIgnore = FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected == BSTATE_CHECKED;
 			Opt.FindOpt.FindSymLinks = (FindAskDlg[FAD_CHECKBOX_LINKS].Selected == BSTATE_CHECKED);
 		}
+		Opt.FindOpt.RespectGitIgnore = v.RespectGitIgnore;
 
 		UseFilter = (FindAskDlg[FAD_CHECKBOX_FILTER].Selected == BSTATE_CHECKED);
 		Opt.FindOpt.UseFilter = UseFilter;

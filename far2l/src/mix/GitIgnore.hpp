@@ -1,19 +1,17 @@
 #pragma once
 
-#include <functional>
 #include <memory>
 #include <string>
 
-// A search-scoped snapshot of Git's ignore decisions for local worktrees.
+// Applies per-directory .gitignore rules during one local file search.
 class GitIgnoreFilter
 {
 	struct Impl;
 	std::unique_ptr<Impl> _impl;
 
 public:
-	static bool IsAvailable();
-	GitIgnoreFilter(std::function<bool()> cancelled, std::function<void(const std::string &)> failed);
+	GitIgnoreFilter();
 	~GitIgnoreFilter();
-	void SetSearchRoot(const std::string &path, bool recursive);
-	bool IsIgnored(const std::string &path);
+	bool SetDirectory(const std::string &path);
+	bool IsIgnored(const std::string &name, bool directory) const;
 };

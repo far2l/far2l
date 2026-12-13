@@ -11,8 +11,7 @@ or via `git log --no-merges --pretty=format:"%as: %B"`).
 * Fix NUL chars in copypasted strings
 * Fix directory creation with quotes in the name
 * Several bugfixes and improvements
-
-* Find file (**Alt+F7**): **Respect Git ignore rules** for local searches, enabled by default when the `git` command is available. Uses Git's repository and global excludes while retaining tracked files and skipping ignored directory trees.
+* Find file (**Alt+F7**): **Respect .gitignore** for local searches, enabled by default. Applies project `.gitignore` patterns during traversal and skips matching directory trees without launching Git.
 
 ## 2.9.1 beta (2026-10-07)
 * GUI|WX: Drag files out of far2l panels
