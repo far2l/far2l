@@ -77,6 +77,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "xlat.hpp"
 #include "vt/vtshell.h"
 #include <StackHeapArray.hpp>
+#include <optional>
 #include <src/Backend/Backend.h>
 
 static int DragX, DragY, DragMove;
@@ -324,20 +325,19 @@ static void ConfigureChangeDriveMode()
 	//	ShowSizeFloat->Indent(3);
 	//	Builder.LinkFlags(ShowSize, ShowSizeFloat, DIF_DISABLE);
 
-	auto ShowMountsItem =
-			Builder.AddCheckbox(Msg::ChangeDriveShowMounts, &Opt.ChangeDriveMode, DRIVE_SHOW_MOUNTS);
+	auto ShowMountsItem = Builder.AddCheckbox(Msg::ChangeDriveShowMounts, &Opt.ChangeDriveMode, DRIVE_SHOW_MOUNTS);
 
+	Builder.AddText(Msg::ChangeDriveExceptions, false);
 	auto EditItem = Builder.AddEditField(&Opt.ChangeDriveExceptions, 28);
 	Builder.LinkFlags(ShowMountsItem, EditItem, DIF_DISABLE);
-	Builder.AddTextBefore(EditItem, Msg::ChangeDriveExceptions);
 
+	Builder.AddText(Msg::ChangeDriveColumn2, false);
 	EditItem = Builder.AddEditField(&Opt.ChangeDriveColumn2, 28);
 	Builder.LinkFlags(ShowMountsItem, EditItem, DIF_DISABLE);
-	Builder.AddTextBefore(EditItem, Msg::ChangeDriveColumn2);
 
+	Builder.AddText(Msg::ChangeDriveColumn3, false);
 	EditItem = Builder.AddEditField(&Opt.ChangeDriveColumn3, 28);
 	Builder.LinkFlags(ShowMountsItem, EditItem, DIF_DISABLE);
-	Builder.AddTextBefore(EditItem, Msg::ChangeDriveColumn3);
 
 	Builder.AddCheckbox(Msg::ChangeDriveShowShortcuts, &Opt.ChangeDriveMode, DRIVE_SHOW_BOOKMARKS);
 	Builder.AddCheckbox(Msg::ChangeDriveShowPlugins, &Opt.ChangeDriveMode, DRIVE_SHOW_PLUGINS);
@@ -382,50 +382,43 @@ LONG_PTR WINAPI ChDiskDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Param2)
 
 */
 
-static void AddBookmarkItems(VMenu &ChDisk, int Pos)
+static void AddBookmarkItems(VMenu &ChDisk, int Pos, const Bookmarks &source)
 {
-	Bookmarks b;
-	for (int SCPos = 0, AddedCount = 0;; ++SCPos) {
-		FARString Folder, Plugin, PluginFile, ShortcutPath;
-		if (b.Get(SCPos, &Folder, &Plugin, &PluginFile, nullptr)) {
-			MenuItemEx ChDiskItem;
-
-			if (!AddedCount++) {
-				ChDiskItem.Clear();
-				ChDiskItem.strName = Msg::BookmarksTitle;
-				ChDiskItem.Flags|= LIF_SEPARATOR;
-				ChDiskItem.UserDataSize = 0;
-				ChDisk.AddItem(&ChDiskItem);
-				ChDiskItem.Flags&= ~LIF_SEPARATOR;
-			}
-
-			ChDiskItem.Clear();
-			ChDiskItem.SetSelect(ChDisk.GetItemCount() == Pos);
-
-			if (!PluginFile.IsEmpty()) {
-				ShortcutPath+= PluginFile;
-				ShortcutPath+= WGOOD_SLASH;
-			}
-			ShortcutPath+= Folder;
-			if (ShortcutPath.IsEmpty()) {
-				ShortcutPath = L"@";
-				ShortcutPath+= Plugin;
-			}
-
-			if (SCPos <= 9)
-				ChDiskItem.strName.Format(L"&%d  ", SCPos);
-			else
-				ChDiskItem.strName = L"   ";
-
-			ChDiskItem.strName+= TruncPathStr(ShortcutPath, 64);
-
-			PanelMenuItem item;
-			item.kind = PanelMenuItem::SHORTCUT;
-			item.nItem = SCPos;
-			ChDisk.SetUserData(&item, sizeof(item), ChDisk.AddItem(&ChDiskItem));
-		} else if (SCPos > 10) {
-			break;
+	bool addedHeader = false;
+	for (int index = 0;; ++index) {
+		const auto bookmarks = source.Get(index);
+		if (bookmarks.empty()) {
+			if (index > BookmarkHotkeyCount)
+				break;
+			continue;
 		}
+
+		if (!addedHeader) {
+			MenuItemEx header;
+			header.strName = Msg::BookmarksTitle;
+			header.Flags |= LIF_SEPARATOR;
+			ChDisk.AddItem(&header);
+			addedHeader = true;
+		}
+
+		MenuItemEx entry;
+		entry.SetSelect(ChDisk.GetItemCount() == Pos);
+		if (index < BookmarkHotkeyCount)
+			entry.strName.Format(L"&%d  ", index);
+		else
+			entry.strName = L"   ";
+		if (bookmarks.size() > 1)
+			entry.Flags |= MIF_SUBMENU;
+
+		auto name = BookmarkDisplayName(bookmarks.front());
+		TruncStr(name, 64);
+		ReplaceStrings(name, L"&", L"&&", -1);
+		entry.strName += name;
+
+		PanelMenuItem item{};
+		item.kind = PanelMenuItem::SHORTCUT;
+		item.nItem = index;
+		ChDisk.SetUserData(&item, sizeof(item), ChDisk.AddItem(&entry));
 	}
 }
 
@@ -440,7 +433,7 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 	public:
 		Guard_Macro_DskShowPosType(Panel *curPanel)
 		{
-			Macro_DskShowPosType = (curPanel == CtrlObject->Cp()->LeftPanel) ? 1 : 2;
+			Macro_DskShowPosType = (curPanel == CtrlObject->Cp()->ActiveTab().LeftPanel) ? 1 : 2;
 		}
 		~Guard_Macro_DskShowPosType() { Macro_DskShowPosType = 0; }
 	};
@@ -464,7 +457,7 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 		ChDisk.SetBottomTitle(Msg::ChangeDriveMenuFooter);
 		ChDisk.SetFlags(VMENU_NOTCENTER);
 
-		if (this == CtrlObject->Cp()->LeftPanel)
+		if (this == CtrlObject->Cp()->ActiveTab().LeftPanel)
 			ChDisk.SetFlags(VMENU_LEFTMOST);
 
 		ChDisk.SetHelp(L"DriveDlg");
@@ -511,8 +504,10 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 			}
 		}
 
+		std::optional<Bookmarks> bookmarks;
 		if (Opt.ChangeDriveMode & DRIVE_SHOW_BOOKMARKS) {
-			AddBookmarkItems(ChDisk, Pos);
+			bookmarks.emplace();
+			AddBookmarkItems(ChDisk, Pos, *bookmarks);
 		}
 
 		if (Opt.ChangeDriveMode & DRIVE_SHOW_PLUGINS) {
@@ -523,7 +518,7 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 
 		int X = X1 + 5;
 
-		if ((this == CtrlObject->Cp()->RightPanel) && IsFullScreen() && (X2 - X1 > 40))
+		if ((this == CtrlObject->Cp()->ActiveTab().RightPanel) && IsFullScreen() && (X2 - X1 > 40))
 			X = (X2 - X1 + 1) / 2 + 5;
 
 		int Y = (ScrY + 1 - (ChDisk.GetItemCount() + 5)) / 2;
@@ -619,7 +614,7 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 							}
 
 							case PanelMenuItem::SHORTCUT: {
-								Bookmarks().Clear(item->nItem);
+								DeleteBookmark(item->nItem, bookmarks->Get(item->nItem));
 								return SelPos;
 							}
 
@@ -725,6 +720,14 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 		}
 	}	// эта скобка надо, см. M#605
 
+	if (!mitem)
+		return -1;
+
+	Bookmark bookmark;
+	if (mitem->kind == PanelMenuItem::SHORTCUT
+			&& SelectBookmark(mitem->nItem, bookmark) != BookmarkSelection::Selected)
+		return -1;
+
 	if (ProcessPluginEvent(FE_CLOSE, nullptr))
 		return -1;
 	ScrBuf.Flush();
@@ -732,9 +735,6 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 		INPUT_RECORD rec;
 		PeekInputRecord(&rec);
 	}
-
-	if (!mitem)
-		return -1;	//???
 
 	if (mitem->kind == PanelMenuItem::PLUGIN) {
 		//		fprintf(stderr, "pPlugin=%p nItem=0x%lx\n", mitem->pPlugin, (unsigned long)mitem->nItem);
@@ -767,7 +767,7 @@ int Panel::ChangeDiskMenu(int Pos, int FirstCall)
 			SetLocation_Plugin(false, mitem->pPlugin, nullptr, nullptr, nItem);
 		}
 	} else if (mitem->kind == PanelMenuItem::SHORTCUT) {
-		ExecShortcutFolder(mitem->nItem);
+		ExecShortcutFolder(bookmark);
 	} else if (mitem->kind == PanelMenuItem::MOUNTPOINT || mitem->kind == PanelMenuItem::DIRECTORY) {
 		SetLocation_Directory(mitem->location.path);
 	}
@@ -786,18 +786,18 @@ void Panel::sUnmountPath(FARString path, bool forced)
 	FARString dir;
 	bool left_notify_closed = false, right_notify_closed = false;
 
-	if (CtrlObject->Cp()->LeftPanel && CtrlObject->Cp()->LeftPanel->PanelMode == NORMAL_PANEL) {
-		CtrlObject->Cp()->LeftPanel->GetCurDirPluginAware(dir);
+	if (CtrlObject->Cp()->ActiveTab().LeftPanel && CtrlObject->Cp()->ActiveTab().LeftPanel->PanelMode == NORMAL_PANEL) {
+		CtrlObject->Cp()->ActiveTab().LeftPanel->GetCurDirPluginAware(dir);
 		if (ArePathesAtSameDevice(path, dir)) {
-			CtrlObject->Cp()->LeftPanel->CloseChangeNotification();
+			CtrlObject->Cp()->ActiveTab().LeftPanel->CloseChangeNotification();
 			left_notify_closed = true;
 		}
 	}
 
-	if (CtrlObject->Cp()->RightPanel && CtrlObject->Cp()->RightPanel->PanelMode == NORMAL_PANEL) {
-		CtrlObject->Cp()->RightPanel->GetCurDirPluginAware(dir);
+	if (CtrlObject->Cp()->ActiveTab().RightPanel && CtrlObject->Cp()->ActiveTab().RightPanel->PanelMode == NORMAL_PANEL) {
+		CtrlObject->Cp()->ActiveTab().RightPanel->GetCurDirPluginAware(dir);
 		if (ArePathesAtSameDevice(path, dir)) {
-			CtrlObject->Cp()->RightPanel->CloseChangeNotification();
+			CtrlObject->Cp()->ActiveTab().RightPanel->CloseChangeNotification();
 			right_notify_closed = true;
 		}
 	}
@@ -813,10 +813,10 @@ void Panel::sUnmountPath(FARString path, bool forced)
 
 	FarChDir(dir);
 	if (left_notify_closed) {
-		CtrlObject->Cp()->LeftPanel->CreateChangeNotification(FALSE);
+		CtrlObject->Cp()->ActiveTab().LeftPanel->CreateChangeNotification(FALSE);
 	}
 	if (right_notify_closed) {
-		CtrlObject->Cp()->RightPanel->CreateChangeNotification(FALSE);
+		CtrlObject->Cp()->ActiveTab().RightPanel->CreateChangeNotification(FALSE);
 	}
 }
 
@@ -976,7 +976,6 @@ static DWORD _CorrectFastFindKbdLayout(INPUT_RECORD *rec, DWORD Key)
 				&& WCHAR(Key & KEY_MASKF) != rec->Event.KeyEvent.uChar.UnicodeChar)		//???
 			Key = (Key & (~KEY_MASKF)) | (rec->Event.KeyEvent.uChar.UnicodeChar & KEY_MASKF);	//???
 
-																						// // _SVS(SysLog(L"_CorrectFastFindKbdLayout<<< %ls | %ls",_FARKEY_ToName(Key),_INPUT_RECORD_Dump(rec)));
 	}
 
 	return Key;
@@ -1152,7 +1151,7 @@ void Panel::FastFind(int FirstKey)
 	Show();
 	CtrlObject->MainKeyBar->Redraw();
 	ScrBuf.Flush();
-	Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+	Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 
 	if ((KeyToProcess == KEY_ENTER || KeyToProcess == KEY_NUMENTER) && ActivePanel->GetType() == TREE_PANEL)
 		((TreeList *)ActivePanel)->ProcessEnter();
@@ -1175,9 +1174,9 @@ void Panel::FastFindShow(int FindX, int FindY)
 
 void Panel::SetFocus()
 {
-	if (CtrlObject->Cp()->ActivePanel != this) {
-		CtrlObject->Cp()->ActivePanel->KillFocus();
-		CtrlObject->Cp()->ActivePanel = this;
+	if (CtrlObject->Cp()->ActiveTab().ActivePanel != this) {
+		CtrlObject->Cp()->ActiveTab().ActivePanel->KillFocus();
+		CtrlObject->Cp()->ActiveTab().ActivePanel = this;
 	}
 
 	ProcessPluginEvent(FE_GOTFOCUS, nullptr);
@@ -1383,6 +1382,7 @@ BOOL Panel::SetCurDir(const wchar_t *CurDir, int ClosePlugin)
 
 		if (PanelMode != PLUGIN_PANEL)
 			PrepareDiskPath(strCurDir);
+		//CtrlObject->Cp()->UpdateTabBar();
 	}
 
 	return TRUE;
@@ -1526,9 +1526,9 @@ void Panel::Show()
 void Panel::DrawSeparator(int Y)
 {
 	if (Y < Y2) {
-		SetFarColor(COL_PANELBOX);
+		SetFarColorBlacked(COL_PANELBOX, Focus);
 		GotoXY(X1, Y);
-		ShowSeparator(X2 - X1 + 1, 1);
+		ShowSeparator(X2 - X1 + 1, 12 /* strict; was relaxed e.g. was 1 */);
 	}
 }
 
@@ -1760,7 +1760,7 @@ int Panel::SetPluginCommand(int Command, int Param1, LONG_PTR Param2)
 				Flags|= GetCaseSensitiveSort() ? PFLAGS_CASESENSITIVESORT : 0;
 				Flags|= GetExecutablesFirst() ? PFLAGS_EXECUTABLESFIRST : 0;
 
-				if (CtrlObject->Cp()->LeftPanel == this)
+				if (CtrlObject->Cp()->ActiveTab().LeftPanel == this)
 					Flags|= PFLAGS_PANELLEFT;
 
 				Info->Flags = Flags;
@@ -1945,7 +1945,7 @@ int Panel::SetPluginCommand(int Command, int Param1, LONG_PTR Param2)
 			if (Param2) {
 				Result = SetCurDir((const wchar_t *)Param2, TRUE);
 				// restore current directory to active panel path
-				Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+				Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 				if (Result && this != ActivePanel) {
 					ActivePanel->SetCurPath();
 				}
@@ -1980,30 +1980,22 @@ BOOL Panel::NeedUpdatePanel(Panel *AnotherPanel)
 	return FALSE;
 }
 
-bool Panel::SaveShortcutFolder(int Pos)
+std::optional<int> Panel::SaveShortcutFolder(int Pos, const Bookmark *displayed)
 {
-	FARString strShortcutFolder, strPluginModule, strPluginFile, strPluginData;
-
+	Bookmark bookmark;
 	if (PanelMode == PLUGIN_PANEL) {
 		HANDLE hPlugin = GetPluginHandle();
-		PluginHandle *ph = (PluginHandle *)hPlugin;
-		strPluginModule = ph->pPlugin->GetModuleName();
-		OpenPluginInfo Info;
-		CtrlObject->Plugins.GetOpenPluginInfo(hPlugin, &Info);
-		strPluginFile = Info.HostFile;
-		strShortcutFolder = Info.CurDir;
-		strPluginData = Info.ShortcutData;
+		auto *ph = (PluginHandle *)hPlugin;
+		OpenPluginInfo info;
+		CtrlObject->Plugins.GetOpenPluginInfo(hPlugin, &info);
+		bookmark.Path = info.CurDir;
+		bookmark.Plugin = ph->pPlugin->GetModuleName();
+		bookmark.PluginFile = info.HostFile;
+		bookmark.PluginData = info.ShortcutData;
 	} else {
-		strPluginModule.Clear();
-		strPluginFile.Clear();
-		strPluginData.Clear();
-		strShortcutFolder = strCurDir;
+		GetCurDir(bookmark.Path);
 	}
-
-	if (Bookmarks().Set(Pos, &strShortcutFolder, &strPluginModule, &strPluginFile, &strPluginData))
-		return true;
-
-	return true;
+	return Bookmarks::Add(Pos, bookmark, displayed);
 }
 
 /*
@@ -2046,109 +2038,114 @@ int Panel::ProcessShortcutFolder(FarKey Key,BOOL ProcTreePanel)
 
 bool Panel::ExecShortcutFolder(int Pos)
 {
-	FARString strShortcutFolder, strPluginModule, strPluginFile, strPluginData;
+	Bookmark bookmark;
+	return SelectBookmark(Pos, bookmark) == BookmarkSelection::Selected && ExecShortcutFolder(bookmark);
+}
 
-	if (Bookmarks().Get(Pos, &strShortcutFolder, &strPluginModule, &strPluginFile, &strPluginData)) {
-		Panel *SrcPanel = this;
-		Panel *AnotherPanel = CtrlObject->Cp()->GetAnotherPanel(this);
+bool Panel::ExecShortcutFolder(Bookmark &bookmark)
+{
+	auto &strShortcutFolder = bookmark.Path;
+	const auto &strPluginModule = bookmark.Plugin;
+	auto &strPluginFile = bookmark.PluginFile;
+	const auto &strPluginData = bookmark.PluginData;
+	Panel *SrcPanel = this;
+	Panel *AnotherPanel = CtrlObject->Cp()->GetAnotherPanel(this);
 
-		switch (GetType()) {
-			case TREE_PANEL:
-			case QVIEW_PANEL:
-			case INFO_PANEL:
-				if (AnotherPanel->GetType() == FILE_PANEL)
-					SrcPanel = AnotherPanel;
-				break;
-		}
+	switch (GetType()) {
+		case TREE_PANEL:
+		case QVIEW_PANEL:
+		case INFO_PANEL:
+			if (AnotherPanel->GetType() == FILE_PANEL)
+				SrcPanel = AnotherPanel;
+			break;
+	}
 
-		int CheckFullScreen = SrcPanel->IsFullScreen();
+	int CheckFullScreen = SrcPanel->IsFullScreen();
 
-		if (!strPluginModule.IsEmpty()) {
-			if (!strPluginFile.IsEmpty()) {
-				switch (CheckShortcutFolder(strPluginFile, true)) {
-					case 0:
-						// return FALSE;
-					case -1:
-						return true;
-				}
-
-				/* Своеобразное решение BugZ#50 */
-				FARString strRealDir = strPluginFile;
-
-				if (CutToSlash(strRealDir)) {
-					SrcPanel->SetCurDir(strRealDir, TRUE);
-					SrcPanel->GoToFile(PointToName(strPluginFile));
-
-					SrcPanel->ClearAllItem();
-				}
-
-				if (SrcPanel->GetType() == FILE_PANEL)
-					((FileList *)SrcPanel)->OpenFilePlugin(strPluginFile, FALSE, OFP_SHORTCUT);		//???
-
-				if (!strShortcutFolder.IsEmpty())
-					SrcPanel->SetCurDir(strShortcutFolder, FALSE);
-
-				SrcPanel->Show();
-			} else {
-				if (CtrlObject->Cp()->ActivePanel->ProcessPluginEvent(FE_CLOSE, nullptr))
+	if (!strPluginModule.IsEmpty()) {
+		if (!strPluginFile.IsEmpty()) {
+			switch (CheckShortcutFolder(strPluginFile, true)) {
+				case 0:
+					// return FALSE;
+				case -1:
 					return true;
-
-				for (int I = 0; I < CtrlObject->Plugins.GetPluginsCount(); I++) {
-					Plugin *pPlugin = CtrlObject->Plugins.GetPlugin(I);
-
-					if (!StrCmpI(pPlugin->GetModuleName(), strPluginModule)) {
-						if (pPlugin->HasOpenPlugin()) {
-							HANDLE hNewPlugin = CtrlObject->Plugins.OpenPlugin(pPlugin, OPEN_SHORTCUT,
-									(INT_PTR)strPluginData.CPtr());
-
-							if (hNewPlugin != INVALID_HANDLE_VALUE) {
-								int CurFocus = SrcPanel->GetFocus();
-
-								Panel *NewPanel =
-										CtrlObject->Cp()->ChangePanel(SrcPanel, FILE_PANEL, TRUE, TRUE);
-								NewPanel->SetPluginMode(hNewPlugin, L"",
-										CurFocus
-												|| !CtrlObject->Cp()->GetAnotherPanel(NewPanel)->IsVisible());
-
-								if (!strShortcutFolder.IsEmpty())
-									CtrlObject->Plugins.SetDirectory(hNewPlugin, strShortcutFolder, 0);
-
-								NewPanel->Update(0);
-								NewPanel->Show();
-							}
-						}
-
-						break;
-					}
-				}
 			}
 
-			return true;
-		}
+			/* Своеобразное решение BugZ#50 */
+			FARString strRealDir = strPluginFile;
 
-		switch (CheckShortcutFolder(strShortcutFolder, false)) {
-			case 0:
-				// return FALSE;
-			case -1:
+			if (CutToSlash(strRealDir)) {
+				SrcPanel->SetCurDir(strRealDir, TRUE);
+				SrcPanel->GoToFile(PointToName(strPluginFile));
+
+				SrcPanel->ClearAllItem();
+			}
+
+			if (SrcPanel->GetType() == FILE_PANEL)
+				((FileList *)SrcPanel)->OpenFilePlugin(strPluginFile, FALSE, OFP_SHORTCUT);		//???
+
+			if (!strShortcutFolder.IsEmpty())
+				SrcPanel->SetCurDir(strShortcutFolder, FALSE);
+
+			SrcPanel->Show();
+		} else {
+			if (CtrlObject->Cp()->ActiveTab().ActivePanel->ProcessPluginEvent(FE_CLOSE, nullptr))
 				return true;
+
+			for (int I = 0; I < CtrlObject->Plugins.GetPluginsCount(); I++) {
+				Plugin *pPlugin = CtrlObject->Plugins.GetPlugin(I);
+
+				if (!StrCmpI(pPlugin->GetModuleName(), strPluginModule)) {
+					if (pPlugin->HasOpenPlugin()) {
+						HANDLE hNewPlugin = CtrlObject->Plugins.OpenPlugin(pPlugin, OPEN_SHORTCUT,
+								(INT_PTR)strPluginData.CPtr());
+
+						if (hNewPlugin != INVALID_HANDLE_VALUE) {
+							int CurFocus = SrcPanel->GetFocus();
+
+							Panel *NewPanel =
+									CtrlObject->Cp()->ChangePanel(SrcPanel, FILE_PANEL, TRUE, TRUE);
+							NewPanel->SetPluginMode(hNewPlugin, L"",
+									CurFocus
+											|| !CtrlObject->Cp()->GetAnotherPanel(NewPanel)->IsVisible());
+
+							if (!strShortcutFolder.IsEmpty())
+								CtrlObject->Plugins.SetDirectory(hNewPlugin, strShortcutFolder, 0);
+
+							NewPanel->Update(0);
+							NewPanel->Show();
+						}
+					}
+
+					break;
+				}
+			}
 		}
 
-		/*
-		if (SrcPanel->GetType()!=FILE_PANEL)
-		{
-			SrcPanel=CtrlObject->Cp()->ChangePanel(SrcPanel,FILE_PANEL,TRUE,TRUE);
-		}
-		*/
-
-		SrcPanel->SetCurDir(strShortcutFolder, TRUE);
-
-		if (CheckFullScreen != SrcPanel->IsFullScreen())
-			CtrlObject->Cp()->GetAnotherPanel(SrcPanel)->Show();
-
-		SrcPanel->Redraw();
 		return true;
 	}
-	return false;
+
+	switch (CheckShortcutFolder(strShortcutFolder, false)) {
+		case 0:
+			// return FALSE;
+		case -1:
+			return true;
+	}
+
+	/*
+	if (SrcPanel->GetType()!=FILE_PANEL)
+	{
+		SrcPanel=CtrlObject->Cp()->ChangePanel(SrcPanel,FILE_PANEL,TRUE,TRUE);
+	}
+	*/
+
+	SrcPanel->SetCurDir(strShortcutFolder, TRUE);
+
+	if (CheckFullScreen != SrcPanel->IsFullScreen())
+		CtrlObject->Cp()->GetAnotherPanel(SrcPanel)->Show();
+
+	SrcPanel->Redraw();
+	return true;
 }
 
 // Just as FindPartName(), but with retry support through keyboard layout translation, specially for FastFind

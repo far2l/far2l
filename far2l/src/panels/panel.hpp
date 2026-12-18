@@ -36,8 +36,10 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "scrobj.hpp"
 #include "panelctype.hpp"
 #include "FARString.hpp"
+#include <optional>
 
 class DizList;
+struct Bookmark;
 
 struct PanelViewSettings
 {
@@ -161,6 +163,7 @@ public:
 
 private:
 	int ChangeDiskMenu(int Pos, int FirstCall);
+	bool ExecShortcutFolder(Bookmark &bookmark);
 	int DisconnectDrive(PanelMenuItem *item, VMenu &ChDisk);
 	void FastFindShow(int FindX, int FindY);
 	void FastFindProcessName(Edit *FindEdit, const wchar_t *Src, FARString &strLastName, FARString &strName);
@@ -168,8 +171,9 @@ private:
 	int OnFCtlSetLocation(const FarPanelLocation *location);
 	static void sUnmountPath(FARString path, bool forced);
 
-protected:
+public:
 	bool SetLocation_Directory(const wchar_t *path);
+protected:
 	bool SetLocation_Plugin(bool file_plugin, class Plugin *plugin, const wchar_t *path,
 			const wchar_t *host_file, LONG_PTR item);
 
@@ -328,13 +332,15 @@ public:
 	virtual const void *GetItem(int) { return nullptr; };
 
 	bool ExecShortcutFolder(int Pos);
-	bool SaveShortcutFolder(int Pos);
+	std::optional<int> SaveShortcutFolder(int Pos, const Bookmark *displayed = nullptr);
 
 	static void EndDrag();
 	virtual void Hide();
 	virtual void Show();
 	int SetPluginCommand(int Command, int Param1, LONG_PTR Param2);
 	int PanelProcessMouse(MOUSE_EVENT_RECORD *MouseEvent, int &RetCode);
+	virtual int ProcessDrop(EXT_DROP_EVENT_DATA *DropEvent){ return FALSE; }
+
 	void ChangeDisk();
 	int GetFocus() { return (Focus); };
 	int GetType() { return (Type); };

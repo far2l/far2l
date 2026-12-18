@@ -1,5 +1,6 @@
 #include "FarEditor.h"
 #include <string_view>
+#include <algorithm>
 #include <vector>
 
 const UnicodeString DShowCross("show-cross");
@@ -24,11 +25,23 @@ const UnicodeString DFavorite("favorite");
 const UnicodeString DFirstLines("firstlines");
 const UnicodeString DFirstLineBytes("firstlinebytes");
 
-FarEditor::FarEditor(PluginStartupInfo* inf, ParserFactory* pf) : info(inf), parserFactory(pf)
+FarEditor::FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
+                     const bool& checkStringLiterals,
+                     const std::string& defaultSpellLanguage)
+    : info(inf), parserFactory(pf), spellChecker(checker), checkStringLiterals(checkStringLiterals),
+      defaultSpellLanguage(defaultSpellLanguage)
 {
   UnicodeString dso("def:Outlined");
   UnicodeString dse("def:Error");
+  UnicodeString comment("def:Comment");
+  UnicodeString string("def:String");
+  UnicodeString stringContent("def:StringContent");
+  UnicodeString stringEdge("def:StringEdge");
   baseEditor = std::make_unique<BaseEditor>(parserFactory, this);
+  commentRegion = parserFactory->getHrcLibrary().getRegion(&comment);
+  stringRegion = parserFactory->getHrcLibrary().getRegion(&string);
+  stringContentRegion = parserFactory->getHrcLibrary().getRegion(&stringContent);
+  stringEdgeRegion = parserFactory->getHrcLibrary().getRegion(&stringEdge);
   const Region* def_Outlined = parserFactory->getHrcLibrary().getRegion(&dso);
   const Region* def_Error = parserFactory->getHrcLibrary().getRegion(&dse);
   structOutliner = std::make_unique<Outliner>(baseEditor.get(), def_Outlined);
@@ -594,7 +607,7 @@ void FarEditor::prepareSyntaxPreview(int top, int end, bool changed)
   preview->editor.visibleTextEvent(top - preview->first, end - top);
 }
 
-int FarEditor::editorEvent(int event, void* param)
+int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 {
   // ignore event
   if (event != EE_REDRAW || (event == EE_REDRAW && param == EEREDRAW_ALL && inRedraw)) {
@@ -648,14 +661,17 @@ int FarEditor::editorEvent(int event, void* param)
   else {
     preview.reset();
   }
+
+  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
+  SpellCursor spellCursor;
   for (int lno = ei.TopScreenLine; lno < visibleEnd; lno++) {
+    if (lno >= ei.TotalLines) {
+      break;
+    }
 
     LineRegion* l1 = nullptr;
 
-    if (preview) {
-      l1 = preview->editor.getLineRegions(lno - preview->first);
-    }
-    else if (drawSyntax || drawPairs) {
+    if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
       l1 = baseEditor->getLineRegions(lno);
     }
 
@@ -664,14 +680,40 @@ int FarEditor::editorEvent(int event, void* param)
     EditorGetString egs {lno};
     info->EditorControl(ECTL_GETSTRING, &egs);
     int llen = egs.StringLength;
+    std::vector<SpellWord> typos;
+    if (showSpelling) {
+      const bool atCursor = lno == ei.CurLine;
+      if (atCursor) {
+        spellCursor.line = lno;
+        spellCursor.pos = ei.CurPos;
+        spellCursor.totalLines = ei.TotalLines;
+      }
+      if (llen > 0) {
+        const std::wstring_view text(egs.StringText, llen);
+        typos = misspellings(text, l1, atCursor ? &spellCursor : nullptr, param == EEREDRAW_CHANGE);
+      }
+    }
+    const auto paintSpelling = [&](int start, int end, const color& col) {
+      auto typo = std::lower_bound(typos.begin(), typos.end(), start,
+                                  [](const SpellWord& word, int pos) { return word.end <= pos; });
+      for (; typo != typos.end() && typo->start < end; ++typo) {
+        const int from = std::max(start, typo->start);
+        const int to = std::min(end, typo->end);
+        if (from < to) {
+          addFARColor(lno, from, to, col, true, true);
+        }
+      }
+    };
+    const auto paint = [&](int start, int end, const color& col) {
+      // Word wrap uses the original color span to fill the rest of a wrapped row.
+      addFARColor(lno, start, end, col);
+      paintSpelling(start, end, col);
+    };
 
-    // fills back
-    if (lno == ei.CurLine && showHorizontalCross) {
-      addFARColor(lno, 0, ei.LeftPos + ei.WindowSizeX, horzCrossColor);
-    }
-    else {
-      addFARColor(lno, 0, ei.LeftPos + ei.WindowSizeX, convert(nullptr));
-    }
+    const int visibleEnd = ei.LeftPos + ei.WindowSizeX;
+    const auto background = lno == ei.CurLine && showHorizontalCross ? horzCrossColor : convert(nullptr);
+    addFARColor(lno, 0, visibleEnd, background);
+    paintSpelling(0, drawSyntax ? visibleEnd : llen, background);
 
     if (showVerticalCross) {
       auto col = vertCrossColor;
@@ -681,12 +723,14 @@ int FarEditor::editorEvent(int event, void* param)
       if (!TrueMod) {
         col.concolor |= 0x10000;
       }
-      addFARColor(lno, ecp_cl.DestPos, ecp_cl.DestPos + 1, col);
+      paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, col);
     }
 
     bool vertCrossDone = false;
 
     if (drawSyntax) {
+      // Keep the syntax colors for misspellings on later wrapped rows.
+      const int syntaxEnd = typos.empty() ? visibleEnd : std::max(visibleEnd, typos.back().end);
       for (; l1; l1 = l1->next) {
         if (l1->special) {
           continue;
@@ -694,7 +738,7 @@ int FarEditor::editorEvent(int event, void* param)
         if (l1->start == l1->end) {
           continue;
         }
-        if (l1->start > ei.LeftPos + ei.WindowSizeX) {
+        if (l1->start > syntaxEnd) {
           continue;
         }
         if (l1->end != -1 && l1->end < ei.LeftPos - ei.WindowSizeX) {
@@ -736,7 +780,7 @@ int FarEditor::editorEvent(int event, void* param)
             lend = llen;
           }
 
-          addFARColor(lno, l1->start, lend, col);
+          paint(l1->start, lend, col);
 
           if (!preview && lno == ei.CurLine && l1->start <= ei.CurPos && ei.CurPos <= lend) {
             cursorRegion = std::make_unique<LineRegion>(*l1);
@@ -772,7 +816,7 @@ int FarEditor::editorEvent(int event, void* param)
             if (!TrueMod) {
               col.concolor |= 0x10000;
             }
-            addFARColor(lno, ecp_cl.DestPos, ecp_cl.DestPos + 1, col);
+            paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, col);
             vertCrossDone = true;
           }
         }
@@ -785,11 +829,13 @@ int FarEditor::editorEvent(int event, void* param)
       if (!TrueMod) {
         vertCrossColor.concolor |= 0x10000;
       }
-      addFARColor(lno, ecp_cl.DestPos, ecp_cl.DestPos + 1, vertCrossColor);
+      paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, vertCrossColor);
     }
   }
 
-  // Pair matching and region selection rely on the full-document parse.
+  previousSpellCursor = std::move(spellCursor);
+
+  /// pair brackets
   PairMatch* pm = nullptr;
 
   if (drawPairs && !preview) {
@@ -1420,7 +1466,8 @@ bool FarEditor::backDefault(const color& col) const
     return col.cbk == rdBackground->back;
 }
 
-void FarEditor::addFARColor(int lno, int s, int e, const color& col, bool add_style) const
+void FarEditor::addFARColor(int lno, int s, int e, const color& col, bool add_style,
+                           bool spellUnderline) const
 {
   if (TrueMod) {
     EditorTrueColor ec {};
@@ -1469,6 +1516,9 @@ void FarEditor::addFARColor(int lno, int s, int e, const color& col, bool add_st
       }
     }
 
+    if (spellUnderline) {
+      ec.Base.Color |= COMMON_LVB_UNDERSCORE;
+    }
     info->EditorControl(ECTL_ADDTRUECOLOR, &ec);
   }
   else {
@@ -1476,7 +1526,7 @@ void FarEditor::addFARColor(int lno, int s, int e, const color& col, bool add_st
     ec.StringNumber = lno;
     ec.StartPos = s;
     ec.EndPos = e - 1;
-    ec.Color = col.concolor;
+    ec.Color = col.concolor | (spellUnderline ? COMMON_LVB_UNDERSCORE : 0);
     info->EditorControl(ECTL_ADDCOLOR, &ec);
   }
 }

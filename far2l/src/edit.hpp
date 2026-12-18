@@ -185,7 +185,7 @@ private:
 	int ProcessInsPlainText(const wchar_t *Str);
 
 	int CheckCharMask(wchar_t Chr);
-	int ProcessInsPath(FarKey Key, int PrevSelStart = -1, int PrevSelEnd = 0);
+	int ProcessInsPath(FarKey Key, int PrevSelStart, int PrevSelEnd, bool WasMarkingBlock);
 
 	int RealPosToCell(int PrevLength, int PrevPos, int Pos, int *CorrectPos);
 	void SanitizeSelectionRange();
@@ -196,6 +196,10 @@ private:
 	int GetEndType() const { return (Flags.Flags & FEDITLINE_EOLTYPE_MASK) >> FEDITLINE_EOLTYPE_SHIFT; }
 	void SetEndType(int Type) { Flags.Flags = (Flags.Flags & ~FEDITLINE_EOLTYPE_MASK) | (static_cast<DWORD>(Type) << FEDITLINE_EOLTYPE_SHIFT); }
 	void CheckForSpecialWidthChars(const wchar_t *CheckStr = nullptr, int Length = 0);
+
+	void ProcessPasteEventFromPrimary();
+	BOOL DoPaste(wchar_t* ClipText);
+	void AutoGrabToClipboard();
 
 protected:
 	int CalcRTrimmedStrSize() const;
