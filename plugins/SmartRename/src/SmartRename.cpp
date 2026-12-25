@@ -5,7 +5,13 @@
 	Макросы в шаблоне: [N] - старое имя без расширения, [E] - старое расширение,
 	[C] - порядковый номер (начальное число задаётся в диалоге),
 	[RN's/шаблон/замена/флаги'] - regex-замена в имени без расширения.
-	Кнопка "Просмотр" показывает список "старое имя -> новое имя" до переименования.
+	Кнопка "Просмотр" (по умолчанию) показывает список "старое имя -> новое имя"
+	до переименования; в просмотре "Выполнить" переименовывает, а "Отмена"
+	(по умолчанию) возвращает к шаблону.
+	Флаг "Безопасная логика интерфейса" (включён по умолчанию) задаёт эти
+	дефолты; при выключении дефолтная кнопка и в диалоге, и в просмотре —
+	"Выполнить" ("Переименовать"). Флаг переключается в конфигурации плагина:
+	Опции (F9) -> Параметры внешних модулей -> Переименование файлов.
 	Обрабатываются выделенные файлы, если выделения нет - файл под курсором.
 */
 
@@ -25,13 +31,15 @@
 #define INI_LOCATION InMyConfig("plugins/smartrename/config.ini")
 #define INI_SECTION  "Settings"
 
-#define SMARTRENAME_VERSION L"2.0"
+#define SMARTRENAME_VERSION L"2.2.0"
 
 static PluginStartupInfo g_info;
 static FarStandardFunctions g_fsf;
 static std::wstring g_template = L"[N].[E]";
 static int g_start = 1;
 static int g_width = 1;
+// "Безопасная логика интерфейса": вкл — дефолт Просмотр/Отмена, выкл — Выполнить
+static bool g_safe_ui = true;
 
 // порядок строк должен совпадать с порядком строк в configs/plug/*.lng
 enum {
@@ -55,6 +63,9 @@ enum {
 	MPreviewBtn,
 	MPreviewTitle,
 	MWidthLabel,
+	MExecuteBtn,
+	MSafeLabel,
+	MConfigTitle,
 };
 
 static const wchar_t *GetMsg(int id)
@@ -89,6 +100,7 @@ struct TemplatePart {
 	std::wstring text;      // Text: литерал; RegexSubst: строка замены
 	std::wregex regex;      // RegexSubst
 	std::regex_constants::match_flag_type fmt = std::regex_constants::format_default;
+	bool sep_dot = false;   // Extension: точка-разделитель из литерала перед [E]
 };
 
 // Разбор sed-выражения s/шаблон/замена/флаги. Разделитель — любой символ после s
@@ -106,6 +118,11 @@ static bool ParseSed(const std::wstring &expr, TemplatePart &part)
 		const wchar_t c = expr[i];
 		if (c == L'\\' && i + 1 < expr.size() && expr[i + 1] == delim) {
 			cur += delim;
+			++i;
+		} else if (c == L'\\' && i + 1 < expr.size() && expr[i + 1] == L'\\' && delim != L'\\') {
+			// чётная серия слэшей не экранирует разделитель: в шаблоне
+			// пара остаётся парой (её разберёт regex), в замене — один слэш
+			cur += (fields.size() == 1) ? L"\\" : L"\\\\";
 			++i;
 		} else if (c == delim) {
 			fields.push_back(cur);
@@ -188,9 +205,15 @@ static bool CompileTemplate(const std::wstring &tpl, std::vector<TemplatePart> &
 				else if (m == L'C' || m == L'c')
 					k = TemplatePart::Counter;
 				if (k != TemplatePart::Text) {
-					flush();
 					TemplatePart p;
 					p.kind = k;
+					// точка перед [E] — разделитель расширения, а не литерал:
+					// если расширения нет, она опускается вместе с пустым [E]
+					if (k == TemplatePart::Extension && !lit.empty() && lit.back() == L'.') {
+						lit.pop_back();
+						p.sep_dot = true;
+					}
+					flush();
 					parts.push_back(std::move(p));
 					i += 2;
 					continue;
@@ -211,7 +234,13 @@ static std::wstring ExpandParts(const std::vector<TemplatePart> &parts,
 		switch (p.kind) {
 			case TemplatePart::Text:       out += p.text; break;
 			case TemplatePart::BaseName:   out += base; break;
-			case TemplatePart::Extension:  out += ext; break;
+			case TemplatePart::Extension:
+				if (!ext.empty()) {
+					if (p.sep_dot)
+						out += L'.';
+					out += ext;
+				}
+				break;
 			case TemplatePart::Counter: {
 				std::wstring num = std::to_wstring(number);
 				if (width > (int)num.size())
@@ -299,8 +328,8 @@ static AskAction AskTemplate(int count, std::wstring &tpl, int &start, int &widt
 		{DI_TEXT,      5, 5,  0, 5, 0, {}, DIF_NONE,      0, GetMsg(MHint), 0},
 		{DI_TEXT,      5, 6,  0, 6, 0, {}, DIF_NONE,      0, count_text.c_str(), 0},
 		{DI_TEXT,      5, 7,  0, 7, 0, {}, DIF_SEPARATOR, 0, L"", 0},
-		{DI_BUTTON,    0, 8,  0, 8, 0, {}, DIF_CENTERGROUP, 1, GetMsg(MRenameBtn), 0},
-		{DI_BUTTON,    0, 8,  0, 8, 0, {}, DIF_CENTERGROUP, 0, GetMsg(MPreviewBtn), 0},
+		{DI_BUTTON,    0, 8,  0, 8, 0, {}, DIF_CENTERGROUP, g_safe_ui ? 0 : 1, GetMsg(MRenameBtn), 0},
+		{DI_BUTTON,    0, 8,  0, 8, 0, {}, DIF_CENTERGROUP, g_safe_ui ? 1 : 0, GetMsg(MPreviewBtn), 0},
 		{DI_BUTTON,    0, 8,  0, 8, 0, {}, DIF_CENTERGROUP, 0, GetMsg(MCancelBtn), 0},
 	};
 	items[IDX_TEMPLATE].Param.History = L"SmartRenameTemplate";
@@ -332,8 +361,13 @@ static AskAction AskTemplate(int count, std::wstring &tpl, int &start, int &widt
 	return action;
 }
 
+// индексы кнопок окна просмотра
+enum { PREVIEW_EXECUTE = 2, PREVIEW_CANCEL = 3 };
+
 // Окно со списком "старое имя -> новое имя" для всех обрабатываемых файлов.
-static void ShowPreview(const std::vector<TemplatePart> &parts, int start, int width, bool selected, int count)
+// "Выполнить" запускает переименование (true); "Отмена" — кнопка по умолчанию
+// (Enter), возвращает к диалогу шаблона (false).
+static bool ShowPreview(const std::vector<TemplatePart> &parts, int start, int width, bool selected, int count)
 {
 	std::vector<std::wstring> lines;
 	for (int i = 0; i < count; ++i) {
@@ -364,16 +398,48 @@ static void ShowPreview(const std::vector<TemplatePart> &parts, int start, int w
 	FarDialogItem items[] = {
 		{DI_DOUBLEBOX, 3, 1, dlgwidth - 2, height - 2, 0, {}, DIF_NONE, 0, GetMsg(MPreviewTitle), 0},
 		{DI_LISTBOX,   5, 2, dlgwidth - 4, height - 4, 1, {}, DIF_NONE, 0, L"", 0},
-		{DI_BUTTON,    0, height - 3, 0, height - 3, 0, {}, DIF_CENTERGROUP, 1, GetMsg(MOk), 0},
+		{DI_BUTTON,    0, height - 3, 0, height - 3, 0, {}, DIF_CENTERGROUP, g_safe_ui ? 0 : 1, GetMsg(MExecuteBtn), 0},
+		{DI_BUTTON,    0, height - 3, 0, height - 3, 0, {}, DIF_CENTERGROUP, g_safe_ui ? 1 : 0, GetMsg(MCancelBtn), 0},
 	};
 	items[1].Param.ListItems = &farlist;
 
 	HANDLE dlg = g_info.DialogInit(g_info.ModuleNumber, -1, -1, dlgwidth, height, L"Contents",
 		items, (int)(sizeof(items) / sizeof(items[0])), 0, 0, nullptr, 0);
+	bool execute = false;
 	if (dlg != INVALID_HANDLE_VALUE) {
-		g_info.DialogRun(dlg);
+		execute = (g_info.DialogRun(dlg) == PREVIEW_EXECUTE);
 		g_info.DialogFree(dlg);
 	}
+	return execute;
+}
+
+// индексы элементов диалога конфигурации
+enum { CFG_SAFE = 1, CFG_OK = 3 };
+
+// Диалог конфигурации: Опции (F9) -> Параметры внешних модулей -> Переименование файлов.
+// Флаг "Безопасная логика интерфейса" применяется по OK и сохраняется в ini.
+static void ShowConfigDlg()
+{
+	const std::wstring title_text = std::wstring(GetMsg(MConfigTitle)) + L" " + SMARTRENAME_VERSION;
+	FarDialogItem items[] = {
+		{DI_DOUBLEBOX, 3, 1, 56, 6, 0, {}, DIF_NONE,      0, title_text.c_str(), 0},
+		{DI_CHECKBOX,  5, 3,  0, 3, 0, {}, DIF_NONE,      0, GetMsg(MSafeLabel), 0},
+		{DI_TEXT,      5, 4,  0, 4, 0, {}, DIF_SEPARATOR, 0, L"", 0},
+		{DI_BUTTON,    0, 5,  0, 5, 0, {}, DIF_CENTERGROUP, 1, GetMsg(MOk), 0},
+		{DI_BUTTON,    0, 5,  0, 5, 0, {}, DIF_CENTERGROUP, 0, GetMsg(MCancelBtn), 0},
+	};
+	items[CFG_SAFE].Param.Selected = g_safe_ui ? 1 : 0;
+
+	HANDLE dlg = g_info.DialogInit(g_info.ModuleNumber, -1, -1, 60, 8, L"Contents",
+		items, (int)(sizeof(items) / sizeof(items[0])), 0, 0, nullptr, 0);
+	if (dlg == INVALID_HANDLE_VALUE)
+		return;
+	if (g_info.DialogRun(dlg) == CFG_OK) {
+		g_safe_ui = g_info.SendDlgMessage(dlg, DM_GETCHECK, CFG_SAFE, 0) != 0;
+		KeyFileHelper kfh(INI_LOCATION);
+		kfh.SetInt(INI_SECTION, "SafeUI", g_safe_ui ? 1 : 0);
+	}
+	g_info.DialogFree(dlg);
 }
 
 static void RenameFiles()
@@ -409,8 +475,9 @@ static void RenameFiles()
 			return;
 		}
 		if (action == AskPreview) {
-			ShowPreview(parts, start, width, selected, count);
-			continue;
+			if (ShowPreview(parts, start, width, selected, count))
+				break; // "Выполнить" в просмотре
+			continue; // "Отмена" — вернуться к шаблону
 		}
 		break; // AskRename
 	}
@@ -442,7 +509,8 @@ static void RenameFiles()
 
 		const std::wstring from = prefix + name;
 		const std::wstring to = prefix + newname;
-		if (MoveFile(from.c_str(), to.c_str()))
+		// без MOVEFILE_REPLACE_EXISTING: занятое целевое имя не перезаписывается
+		if (MoveFileEx(from.c_str(), to.c_str(), 0))
 			++renamed;
 		else
 			++failed;
@@ -475,15 +543,14 @@ SHAREDSYMBOL void WINAPI SetStartupInfoW(const struct PluginStartupInfo *Info)
 	g_info.FSF = &g_fsf;
 
 	KeyFileReadSection kfh(INI_LOCATION, INI_SECTION);
-	wchar_t buf[512];
-	kfh.GetChars(buf, sizeof(buf) / sizeof(buf[0]), "Template", L"[N].[E]");
-	g_template = buf;
+	g_template = kfh.GetString("Template", L"[N].[E]");
 	g_start = kfh.GetInt("StartNumber", 1);
 	if (g_start < 0)
 		g_start = 1;
 	g_width = kfh.GetInt("NumberWidth", 1);
 	if (g_width < 0)
 		g_width = 1;
+	g_safe_ui = kfh.GetInt("SafeUI", 1) != 0;
 }
 
 SHAREDSYMBOL void WINAPI GetPluginInfoW(struct PluginInfo *Info)
@@ -494,8 +561,10 @@ SHAREDSYMBOL void WINAPI GetPluginInfoW(struct PluginInfo *Info)
 	menu_strings[0] = GetMsg(MMenu);
 	Info->PluginMenuStrings = menu_strings;
 	Info->PluginMenuStringsNumber = 1;
-	Info->PluginConfigStrings = nullptr;
-	Info->PluginConfigStringsNumber = 0;
+	static const wchar_t *config_strings[1];
+	config_strings[0] = GetMsg(MTitle);
+	Info->PluginConfigStrings = config_strings;
+	Info->PluginConfigStringsNumber = 1;
 }
 
 SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int OpenFrom, INT_PTR Item)
@@ -503,6 +572,12 @@ SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int OpenFrom, INT_PTR Item)
 	if (OpenFrom == OPEN_PLUGINSMENU)
 		RenameFiles();
 	return INVALID_HANDLE_VALUE;
+}
+
+SHAREDSYMBOL int WINAPI ConfigureW(int ItemNumber)
+{
+	ShowConfigDlg();
+	return FALSE;
 }
 
 SHAREDSYMBOL int WINAPI GetMinFarVersionW()

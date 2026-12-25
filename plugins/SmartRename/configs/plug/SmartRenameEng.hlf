@@ -6,7 +6,7 @@ $ #Rename files with macros#
     The plugin renames files using a name template with macros.
 It processes the selected files of the active panel; if nothing is
 selected, only the file under the cursor is renamed.
-    Plugin version: 2.0.
+    Plugin version: 2.2.0.
 
 #Macros#
     #[N]#   old file name without extension
@@ -33,7 +33,13 @@ The extension is appended separately via #[E]#.
     #flags#        i — case-insensitive, g — all matches (otherwise first only)
 
     The delimiter is the character after s (usually /); inside the pattern and
-replacement it can be escaped: \/. If there is no match, the name is unchanged.
+replacement it is escaped as \<delimiter> (\/ when the delimiter is /).
+A pair of backslashes \\ does not escape the delimiter (unless the delimiter
+itself is \, in which case \\ is an escaped delimiter): in the pattern it
+denotes a literal backslash (passed to the regex as \\), in the replacement
+it collapses to a single backslash.
+A lone \ before other characters is preserved (e.g. \d).
+If there is no match, the name is unchanged.
 An invalid regular expression produces an error message.
 
     Examples:
@@ -41,6 +47,7 @@ An invalid regular expression produces an error message.
     #[RN's/\s+/_/g'].[E]#               my file.txt -> my_file.txt
     #[RN's/^/prefix_/'].[E]#            doc.txt -> prefix_doc.txt
     #[RN's/abc/xyz/i'].[E]#             ABC.txt -> xyz.txt
+    #[RN's/\\/X/'].[E]#                 a\b.txt -> aXb.txt
 
 #How to use#
     1. Select files in the panel (or place the cursor on a file).
@@ -48,19 +55,36 @@ An invalid regular expression produces an error message.
     3. Enter the new name template, e.g. #photo_[C].[E]#.
     4. Set the start number for the #[C]# macro and the "Number width" —
        the minimum digit count (the number is padded with leading zeros).
-    5. The "Preview" button shows an "old name → new name" list for all
-       files without renaming; close it to return to the template.
-    6. Press "Rename" (Enter). Esc cancels.
+    5. The "Safe interface logic" flag is on by default: the default buttons
+       are "Preview" in the dialog and "Cancel" in the preview, so Enter
+       renames nothing. With the flag off, the default button is "Execute"
+       ("Rename") in both the dialog and the preview. The flag is toggled in
+       the plugin configuration: Options (F9) -> "Plugins configuration" ->
+       "Rename files".
+    6. Press "Preview" (the default button, Enter) — an "old name → new name"
+       list for all files opens without renaming.
+    7. In the preview "Execute" performs the rename, "Cancel" (the default
+       button, Enter) returns to the template. Esc cancels.
+    8. "Rename" in the main dialog performs the rename immediately,
+       without the preview.
 
-    The template, the start number and the number width are remembered between runs.
+    The template, the start number, the number width and the interface flag
+are remembered between runs.
 The template field has a history (Up/Down arrows).
 
 #Notes#
-    - Existing files are never overwritten: if the new name is already
-      taken, the file is skipped and counted as an error.
+    - Existing files are not overwritten: if the new name is already
+      taken, the file is skipped and counted as an error. The existence
+      check runs separately before the rename: a file created with the
+      same name in between can be replaced; a destination symlink whose
+      target cannot be resolved (dangling link, symlink loop) is not
+      detected by the check and is replaced as well.
     - Directories are renamed as well; ".." and "." are skipped.
     - The new name must not contain "/" and must not be empty.
     - The plugin works only with a file panel.
     - File names are split at the last dot: archive.tar.gz gives
       [N]=archive.tar, [E]=gz; a leading dot is not an extension
       (.bashrc gives [N]=.bashrc, [E]=empty).
+    - With no extension, #[E]# expands to nothing and a dot immediately
+      before #[E]# is dropped: Makefile with the template #[N].[E]#
+      stays Makefile (no trailing dot).
