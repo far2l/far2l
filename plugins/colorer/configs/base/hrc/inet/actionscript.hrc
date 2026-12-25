@@ -24,6 +24,7 @@
       <region name="XmlContent" parent="def:String"/>
       <region name="StandardType" parent="def:Keyword"/>
       <region name="StandardProperty" parent="def:Identifier"/>
+      <region name="RegExp" parent="def:String" spellcheck="no"/>
 
       <scheme name="jComment">
          <keywords region="CommentContent">
@@ -92,7 +93,7 @@
                          \bif | ~)
                          \s* ((\/)) [^\/]?= /x"
                          end="/(\y2[cmiogxes]*)/x" scheme="RE"
-                         region="String" region01="Symbol" region02="StringEdge"
+                         region="RegExp" region01="Symbol" region02="StringEdge"
                          region03="PairStart" region10="StringEdge" region11="PairEnd"/>
 
 <!-- Generics -->

@@ -261,15 +261,16 @@ global setting again.
     Enables editor spell checking. This option is on by default.
 
   #5 Underline misspellings#
-    Underlines misspellings in plain text, prose in supported formats such as
-Markdown, HTML and TeX, and source comments. While you edit a word, its
-underline is paused. Finishing the word or moving the cursor out of it
-checks it again. This option is on by default.
+    Underlines misspellings. This option is on by default.
 
   #6 Check string literals#
     Checks text in recognized string regions. Escapes, delimiters, and
 regular-expression regions are skipped where Colorer identifies them.
 This option is off by default.
+
+  #Space#, #Insert# and #Enter# toggle items #2#, #4#, #5# and #6#.
+#Space# and #Insert# leave the menu open and show the new state.
+#Enter# changes the item and closes the menu.
 
 @??DefDictionaries
   #7 Default dictionaries...#
@@ -308,7 +309,9 @@ in far2l's environment.
 ~macros~@:KeyMacro@, assigning it to any shortcuts of your choice - for example,
 the #AltS# key and Mouse right click #MsRClick#:
 
-    In #far2l# add to the #~~/.config/far2l/settings/key_macros.ini# the following lines:
+    Add the following lines to #settings/key_macros.ini# in the active far2l
+profile. With the default profile and configuration location, the file is
+#~~/.config/far2l/settings/key_macros.ini#.
  #[KeyMacros/Editor/AltS]#
  #Description=Spellcheck Current Word Corrections#
  #DisableOutput=1#

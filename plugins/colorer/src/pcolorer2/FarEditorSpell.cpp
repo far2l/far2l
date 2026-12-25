@@ -1,16 +1,50 @@
 #include "FarEditor.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace
 {
-const UnicodeString textType("text");
-const UnicodeString defaultType("default");
-const UnicodeString markdownType("markdown");
-const UnicodeString htmlType("html");
-const UnicodeString phpType("php");
-const UnicodeString texType("TeX");
-const UnicodeString backgroundTextRegion("def:Text");
+const UnicodeString plainTextType("text");
+
+// The editor truncates parser input to maxLineLength, so cached regions stop there.
+// Manual correction of a long text line reparses that line in full.
+struct FullLineParse : LineSource
+{
+  FullLineParse(ParserFactory* factory, FileType* type, std::wstring_view text)
+      : line(text.data(), static_cast<int>(text.size())), editor(factory, this)
+  {
+    editor.setFileType(type);
+    // Default coloring stops after one maxBlockSize window; cover the whole line.
+    editor.setMaxBlockSize(std::max(1, static_cast<int>(text.size())));
+    editor.lineCountEvent(1);
+    editor.visibleTextEvent(0, 1);
+  }
+
+  UnicodeString* getLine(size_t lno) override
+  {
+    return lno == 0 ? &line : nullptr;
+  }
+
+  UnicodeString line;
+  BaseEditor editor;
+};
+
+// Adjacent camelCase parts share a boundary: prefer the part holding the character under
+// the caret, then the word that ends at the caret.
+const SpellWord* wordAtCaret(const std::vector<SpellWord>& words, int caret)
+{
+  const SpellWord* ending = nullptr;
+  for (const auto& word : words) {
+    if (word.start <= caret && caret < word.end) {
+      return &word;
+    }
+    if (word.end == caret) {
+      ending = &word;
+    }
+  }
+  return ending;
+}
 
 std::wstring cursorContext(std::wstring_view line, size_t cursor)
 {
@@ -56,61 +90,72 @@ std::wstring cursorContext(std::wstring_view line, size_t cursor)
   return context;
 }
 
-bool documentProse(const LineRegion& span, const UnicodeString& type)
-{
-  const bool markdown = type == markdownType;
-  if (markdown && span.scheme && span.scheme->getFileType() &&
-      span.scheme->getFileType()->getName() != markdownType) {
-    return false;
-  }
-  if (!span.region) {
-    return true;
-  }
-
-  const auto& region = span.region->getName();
-  if (type == texType) {
-    // Verbatim also uses Bracket, with a different scheme.
-    static const UnicodeString bracketRegion("TeX:Bracket");
-    static const UnicodeString texScheme("TeX:TeX");
-    const auto* scheme = span.scheme ? span.scheme->getName() : nullptr;
-    return region == bracketRegion && scheme && *scheme == texScheme;
-  }
-  if (!markdown) {
-    return region == backgroundTextRegion;
-  }
-
-  static const UnicodeString prose[] = {
-      backgroundTextRegion, UnicodeString("markdown:Text"),
-      UnicodeString("markdown:HeadText"), UnicodeString("markdown:ListText"),
-      UnicodeString("markdown:QuoteText"), UnicodeString("markdown:EmText"),
-      UnicodeString("markdown:StrongText"), UnicodeString("markdown:LinkText"),
-      UnicodeString("markdown:LinkTitle")};
-  return std::find(std::begin(prose), std::end(prose), region) != std::end(prose);
 }
+
+void FarEditor::setSpellFileOptions(const std::wstring& path, size_t version, std::string language, bool plainText)
+{
+  if (spellFilePath != path) {
+    previousSpellCursor = {};
+  }
+  spellFilePath = path;
+  spellFileOptionsVersion = version;
+  setSpellLanguageOverride(std::move(language));
+  setSpellAsPlainText(plainText);
+}
+
+bool FarEditor::schemeSpellcheckText(const Scheme* scheme) const
+{
+  // Top-level spans carry no scheme, so they belong to the editor's file type.
+  // spellcheck-text is a type attribute, not an HRC parameter.
+  const auto* type = scheme != nullptr ? scheme->getFileType() : getFileType();
+  return type != nullptr && type->getSpellcheckText();
+}
+
+FarEditor::SpellSpan FarEditor::classifySpellSpan(const LineRegion& span) const
+{
+  const auto* region = span.region;
+  if (region != nullptr) {
+    const auto decision = region->getSpellcheckDecision();
+    if (decision == Region::Spellcheck::Yes) {
+      return SpellSpan::Prose;
+    }
+    if (decision == Region::Spellcheck::No) {
+      // The option lifts only the "no" of def:String itself, not of its more specific parts.
+      if (checkStringLiterals) {
+        const Region* decider = region;
+        while (decider != nullptr && decider->getSpellcheck() == Region::Spellcheck::Inherit) {
+          decider = decider->getParent();
+        }
+        if (decider == stringRegion) {
+          return SpellSpan::Prose;
+        }
+      }
+      return SpellSpan::Boundary;
+    }
+  }
+
+  const bool gap = region == nullptr || (textRegion != nullptr && region->hasParent(textRegion));
+  return gap && schemeSpellcheckText(span.scheme) ? SpellSpan::Prose : SpellSpan::Skip;
 }
 
 std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
-                                                     bool fullPlainLine)
+                                                     bool fullLine)
 {
-  if (line.empty()) {
+  if (line.empty() || (!spellAsPlainText && regions == nullptr)) {
     return {};
   }
-  const auto* type = getFileType();
-  const auto& typeName = type ? type->getName() : defaultType;
   const int lineLength = static_cast<int>(line.size());
-  const int length = maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
+  const int length = !fullLine && maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
   std::vector<SpellWord> words;
-  if (spellAsPlainText || typeName == textType || typeName == defaultType) {
-    appendSpellWords(words, line, fullPlainLine ? line.size() : length);
+  if (spellAsPlainText) {
+    appendSpellWords(words, line, length);
     return words;
   }
 
-  const bool markdown = typeName == markdownType;
-  const bool checkProse = markdown || typeName == htmlType || typeName == phpType || typeName == texType;
-  std::vector<unsigned char> prose;
-  if (markdown) {
-    prose.resize(length, true);
-  }
+  // An explicit spellcheck="no" (a recognized escape, a string edge) is a hard word boundary.
+  // Anything else keeps the original glue checks for the real neighboring character.
+  std::vector<SpellSpan> spans(length, SpellSpan::Skip);
+  std::vector<int> hashOpeners;
   for (auto span = regions; span; span = span->next) {
     if (span->special) {
       continue;
@@ -120,40 +165,36 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
     if (start == end) {
       continue;
     }
-    bool check = (checkProse && documentProse(*span, typeName)) ||
-                 (!markdown && span->region && commentRegion && span->region->hasParent(commentRegion));
-    if (checkStringLiterals && !markdown && span->region && stringRegion &&
-        span->region->hasParent(stringRegion)) {
-      const auto& name = span->region->getName();
-      const UnicodeString stringContentName("def:StringContent");
-      const UnicodeString stringEdgeName("def:StringEdge");
-      const UnicodeString regexSchemeSuffix(":RE");
-      const bool stringContent = stringContentRegion && span->region->hasParent(stringContentRegion);
-      const bool stringEdge = stringEdgeRegion && span->region->hasParent(stringEdgeRegion);
-      const bool regex = span->scheme && span->scheme->getName() &&
-                         span->scheme->getName()->endsWith(regexSchemeSuffix);
-      check = !(stringContent || stringEdge || name == stringContentName ||
-                name == stringEdgeName || regex);
+    const auto kind = classifySpellSpan(*span);
+    // A new comment span can include its opening '#'. The first span may be a continuation.
+    if (span != regions && kind == SpellSpan::Prose && line[start] == L'#' && spans[start] != SpellSpan::Prose &&
+        span->region != nullptr && commentRegion != nullptr && span->region->hasParent(commentRegion)) {
+      hashOpeners.push_back(start);
     }
-    if (!check && prose.empty()) {
-      continue;
-    }
-    if (prose.empty()) {
-      prose.resize(length);
-    }
-    std::fill(prose.begin() + start, prose.begin() + end, check);
+    std::fill(spans.begin() + start, spans.begin() + end, kind);
+  }
+  for (const int start : hashOpeners) {
+    spans[start] = SpellSpan::Boundary;
   }
 
-  for (size_t start = 0; start < prose.size();) {
-    start = std::find(prose.begin() + start, prose.end(), 1) - prose.begin();
-    if (start == prose.size()) {
-      break;
+  const auto boundary = [&](size_t index) -> std::optional<wchar_t> {
+    if (index >= spans.size() || spans[index] == SpellSpan::Boundary) {
+      return std::nullopt;
     }
-    const size_t end = std::find(prose.begin() + start, prose.end(), 0) - prose.begin();
-    // Syntax gaps end a run. At the scan limit, keep lookahead to skip partial words.
-    const auto run = end == prose.size() ? line.substr(start) : line.substr(start, end - start);
-    appendSpellWords(words, run, end - start, start);
-    start = end;
+    return line[index];
+  };
+
+  auto first = std::find(spans.begin(), spans.end(), SpellSpan::Prose);
+  while (first != spans.end()) {
+    const auto last = std::find_if(first, spans.end(), [](SpellSpan kind) { return kind != SpellSpan::Prose; });
+    const size_t start = first - spans.begin();
+    const size_t end = last - spans.begin();
+    // At the scan limit the run keeps its tail, so the lookahead still sees the real text.
+    const bool toLineEnd = last == spans.end();
+    const auto run = toLineEnd ? line.substr(start) : line.substr(start, end - start);
+    appendSpellWords(words, run, end - start, start, start > 0 ? boundary(start - 1) : std::nullopt,
+                     toLineEnd ? std::nullopt : boundary(end));
+    first = std::find(last, spans.end(), SpellSpan::Prose);
   }
   return words;
 }
@@ -161,10 +202,13 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
 std::vector<SpellWord> FarEditor::misspellings(std::wstring_view line, const LineRegion* regions,
                                                SpellCursor* cursor, bool textChanged)
 {
-  auto words = eligibleSpellWords(line, regions);
-  words.erase(std::remove_if(words.begin(), words.end(), [&](const SpellWord& word) {
+  const auto words = eligibleSpellWords(line, regions);
+  const auto* cursorWord = cursor ? wordAtCaret(words, cursor->pos) : nullptr;
+  std::vector<SpellWord> typos;
+  std::vector<SpellWord> parts;
+  for (const auto& word : words) {
     const auto token = line.substr(word.start, word.end - word.start);
-    if (cursor && word.start <= cursor->pos && cursor->pos <= word.end) {
+    if (cursor != nullptr && &word == cursorWord) {
       cursor->wordStart = word.start;
       cursor->word = token;
       const auto& previous = previousSpellCursor;
@@ -185,12 +229,22 @@ std::vector<SpellWord> FarEditor::misspellings(std::wstring_view line, const Lin
         cursor->editing = word.start < cursor->pos && cursor->pos < word.end;
       }
       if (cursor->editing) {
-        return true;
+        continue;
       }
     }
-    return spellChecker.check(token) <= 0;
-  }), words.end());
-  return words;
+    parts.clear();
+    splitSpellWord(parts, line, word);
+    // A word the dictionary knows as a whole (PostgreSQL) is not split into camelCase parts.
+    if (parts.empty() || spellChecker.check(token) <= 0) {
+      continue;
+    }
+    for (const auto& part : parts) {
+      if (spellChecker.check(line.substr(part.start, part.end - part.start)) > 0) {
+        typos.push_back(part);
+      }
+    }
+  }
+  return typos;
 }
 
 void FarEditor::showSpellMessage(int message, const wchar_t* detail) const
@@ -244,18 +298,51 @@ void FarEditor::correctSpelling()
   }
 
   std::wstring line(source.StringText, source.StringLength);
-  const auto context = cursorContext(line, editor.CurPos);
-  const auto* regions = spellAsPlainText ? nullptr : baseEditor->getLineRegions(editor.CurLine);
-  const auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
-  const auto word = std::find_if(words.begin(), words.end(), [&](const SpellWord& span) {
-    return span.start <= editor.CurPos && editor.CurPos <= span.end;
-  });
-  if (word == words.end()) {
+  const LineRegion* regions = nullptr;
+  if (!spellAsPlainText) {
+    baseEditor->lineCountEvent(editor.TotalLines);
+    if (isBeyondBackparse(editor.CurLine)) {
+      showSpellMessage(mSpellParsing);
+      return;
+    }
+    regions = baseEditor->getLineRegions(editor.CurLine);
+  }
+  auto words = eligibleSpellWords(line, regions, /*fullLine=*/spellAsPlainText);
+  const auto* word = wordAtCaret(words, editor.CurPos);
+  std::unique_ptr<FullLineParse> fullLineParse;
+  if (word == nullptr && maxLineLength > 0 && source.StringLength > maxLineLength) {
+    auto* type = getFileType();
+    if (type != nullptr && type->getName().equals(&plainTextType)) {
+      fullLineParse = std::make_unique<FullLineParse>(parserFactory, type, line);
+      regions = fullLineParse->editor.getLineRegions(0);
+      words = eligibleSpellWords(line, regions, /*fullLine=*/true);
+      word = wordAtCaret(words, editor.CurPos);
+      if (word != nullptr && word->end <= maxLineLength) {
+        word = nullptr;
+      }
+    }
+  }
+  if (word == nullptr) {
+    const auto context = cursorContext(line, editor.CurPos);
     showSpellMessage(mSpellNoWord, context.c_str());
     return;
   }
-  const auto token = line.substr(word->start, word->end - word->start);
-  const int result = spellChecker.check(token);
+  SpellWord target = *word;
+  int result = spellChecker.check(line.substr(word->start, word->end - word->start));
+  if (result > 0) {
+    std::vector<SpellWord> parts;
+    splitSpellWord(parts, line, *word);
+    // Inside the token the caret must sit on a part that is actually checked.
+    const auto* part = partAtCaret(parts, editor.CurPos, word->end);
+    if (part == nullptr) {
+      const auto context = cursorContext(line, editor.CurPos);
+      showSpellMessage(mSpellNoWord, context.c_str());
+      return;
+    }
+    target = *part;
+    result = spellChecker.check(line.substr(target.start, target.end - target.start));
+  }
+  const auto token = line.substr(target.start, target.end - target.start);
   if (result <= 0) {
     showSpellMessage(result == 0 ? mSpellCorrectWord : mSpellCheckFailed, token.c_str());
     return;
@@ -287,7 +374,7 @@ void FarEditor::correctSpelling()
   }
 
   const auto& replacement = suggestions[selected];
-  line.replace(word->start, word->end - word->start, replacement);
+  line.replace(target.start, target.end - target.start, replacement);
   const std::wstring eol = source.StringEOL ? source.StringEOL : L"";
   EditorSetString changed {editor.CurLine, line.c_str(), eol.c_str(), static_cast<int>(line.size())};
   EditorUndoRedo undo {};
@@ -300,12 +387,13 @@ void FarEditor::correctSpelling()
   const bool applied = info->EditorControl(ECTL_SETSTRING, &changed) != 0;
   undo.Command = EUR_END;
   info->EditorControl(ECTL_UNDOREDO, &undo);
-  if (!applied) {
+  if (!applied || !info->EditorControl(ECTL_GETSTRING, &source) || !source.StringText ||
+      std::wstring_view(source.StringText, source.StringLength) != line) {
     showSpellMessage(mSpellEditFailed);
     return;
   }
 
-  EditorSetPosition position {editor.CurLine, word->start + static_cast<int>(replacement.size()),
+  EditorSetPosition position {editor.CurLine, target.start + static_cast<int>(replacement.size()),
                               -1, -1, -1, -1};
   info->EditorControl(ECTL_SETPOSITION, &position);
   info->EditorControl(ECTL_REDRAW, nullptr);
