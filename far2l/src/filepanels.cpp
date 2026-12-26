@@ -759,7 +759,7 @@ int FilePanels::ProcessKey(FarKey Key)
 			break;
 		}
 		case KEY_CTRLSHIFTDEL:
-			if (!LeftPanel->IsVisible() && !RightPanel->IsVisible())
+			if (!ActiveTab().LeftPanel->IsVisible() && !ActiveTab().RightPanel->IsVisible())
 				CtrlObject->CmdLine->ProcessKey(Key);
 			break;
 		case KEY_CTRLL:

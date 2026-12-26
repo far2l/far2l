@@ -24,6 +24,7 @@
 #include "DialogBuilder.hpp"
 #include "formats.hpp"
 #include "dialog.hpp"
+#include "InterThreadCall.hpp"
 
 #include <utils.h>
 
@@ -192,6 +193,10 @@ Dialog UI:
 	[ Retry ] [ Skip ] [ Camcel ] - dynamic list from the specific questions.
 */
 
+static bool askForUserResponse(DialogBuilder* builder, int* button) {
+	return builder->ShowDialog(button);
+}
+
 QuestionAnswer UITransferManager::onQuestion(const TransferQuestion& q, bool& rememberForType)  {
 	const int DlgPrefWidth = 70;
 	bool isRemember = false;
@@ -283,7 +288,8 @@ QuestionAnswer UITransferManager::onQuestion(const TransferQuestion& q, bool& re
 	auto buttonRefs = addButtonsLineToUI(builder, buttons, DlgPrefWidth);
 	int firstID = buttonRefs[0].ID();
 	int button = -1;
-	if (builder.ShowDialog(&button)) {
+
+	if (InterThreadCall<bool, false>(std::bind(askForUserResponse, &builder, &button))) {
 		button -= firstID;
 		rememberForType = isRemember;
 		return buttons[button];
