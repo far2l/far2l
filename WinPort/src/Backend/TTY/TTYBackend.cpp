@@ -1583,6 +1583,7 @@ void TTYBackend::OnSigTerm()
 	if (write(STDERR_FILENO, "\nSIGTERM!\n", 10) < 0) {
 		perror("SIGTERM - write");
 	}
+	_exit(-SIGTERM);
 	exit(-SIGTERM);
 }
 
