@@ -343,7 +343,7 @@ void TTYBackend::ReaderThread()
 				}
 				// Pace reconnect failures and let shutdown interrupt the wait.
 				std::unique_lock<std::mutex> lock(_async_mutex);
-				_async_cond.wait_for(lock, std::chrono::milliseconds(500), [this] { return _exiting; });
+				_async_cond.wait_for(lock, std::chrono::milliseconds(500), [this]() -> bool { return _exiting; });
 			}
 		}
 	}
