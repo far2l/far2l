@@ -203,6 +203,8 @@ src/tm/TransferManager.cpp
 src/OsdPanel.cpp
 src/mix/formats.cpp
 src/tm/UITransferManager.cpp
+
+src/clipmgr.cpp
 )
 
 # Option to disable building macro subsystem completely

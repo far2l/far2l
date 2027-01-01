@@ -35,6 +35,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "clipboard.hpp"
 #include "console.hpp"
+#include "clipmgr.hpp"
 
 static const wchar_t FAR_VerticalBlock_Unicode[] = L"FAR_VerticalBlock_Unicode";
 
@@ -187,6 +188,8 @@ bool Clipboard::Copy(const std::wstring &Data, bool IsVertical)
 			AddData(FormatType, "\0\0\0\0", 4);
 		}
 	}
+
+	g_clipMgr.collateCopied(Data.c_str());
 
 	return true;
 }

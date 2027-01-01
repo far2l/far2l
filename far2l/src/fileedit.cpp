@@ -3167,6 +3167,8 @@ void EditConsoleHistory(HANDLE con_hnd, bool modal)
 	}
 }
 
+#include "clipmgr.hpp"
+
 void FileEditor::ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey) 
 {
 	if (accelKey) {
@@ -3182,6 +3184,12 @@ void FileEditor::ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey)
 	else if (hMenu == MENU_FILE) {
 		if (vMenu == MENU_FILE_HELP) {
 			ProcessKey(KEY_F1);
+		}
+		else if (vMenu == MENU_FILE_CLIPMGR) {
+			const wchar_t* toPaste = g_clipMgr.showMenuToPaste();
+			if (toPaste) {
+				m_editor->Paste(toPaste);
+			}
 		}
 		return;
 	}

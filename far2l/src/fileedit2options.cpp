@@ -71,6 +71,7 @@ void EditorShellOptions(int LastCommand, MOUSE_EVENT_RECORD *MouseEvent, FileEdi
 		{Msg::EditorMenuFileHelp,	0,	0  },
 		{Msg::EditorMenuFilePlugins,	0,	0  },
 		{Msg::EditorMenuFileScreens,	0,	0  },
+		{Msg::ClipboardManagerTitle,	0,	0  },
 		{Msg::EditorMenuFileExitFar,	0,	KEY_ALTF10  },
 	};
 
