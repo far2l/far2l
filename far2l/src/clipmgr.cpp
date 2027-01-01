@@ -60,17 +60,20 @@ void ClipboardManager::collateCopied(const wchar_t* textToClip)
 
 const wchar_t* ClipboardManager::showMenuToPaste() 
 {
-	MenuDataEx items[128];
-	for(size_t j = 0; j < lastPositions.size(); ++j) {
-		items[j].Name = lastPositions[j].c_str();
-		items[j].Flags = 0;
-		items[j].AccelKey = 0;
-	}
-
-	VMenu menu(Msg::ClipboardManagerTitle, items, lastPositions.size(), ScrY - 4);
+	VMenu menu(Msg::ClipboardManagerTitle, nullptr, 0, ScrY - 4);
 	menu.SetFlags(VMENU_WRAPMODE);
 	menu.SetPosition(-1, -1, 0, 0);
 	menu.SetBottomTitle(Msg::ClipboardManagerBottom);
+
+	MenuItemEx items[256];
+	for(size_t j = 0; j < lastPositions.size(); ++j) {
+		items[j].strName = lastPositions[j].c_str();
+		items[j].Flags = 0;
+		items[j].AccelKey = 0;
+		menu.AddItem(&items[j]);
+	}
+	int emptyPos = lastPositions.size();
+
 
 	menu.Show();
 	while (!menu.Done()) {
@@ -83,12 +86,31 @@ const wchar_t* ClipboardManager::showMenuToPaste()
 		switch (key) {
 			case KEY_DEL:
 			case KEY_NUMDEL:
+				menu.Hide();
 				lastPositions.erase(lastPositions.begin() + selected);
 				menu.DeleteItem(selected);
+				menu.Show();
 				break;
 			case KEY_INS:
+			case KEY_F4:
 			case KEY_NUMPAD0:
+			case KEY_CTRLC:
+			case KEY_CTRLX: {
 				::CopyToClipboard(lastPositions[selected].c_str());
+				menu.Hide();
+				auto t = lastPositions[selected];
+				lastPositions.erase(lastPositions.begin() + selected);
+				lastPositions.insert(lastPositions.begin(), t);
+				menu.DeleteItem(selected);
+
+				items[emptyPos].strName = lastPositions[0].c_str();
+				items[emptyPos].Flags = 0;
+				items[emptyPos].AccelKey = 0;
+				menu.AddItem(&items[emptyPos], 0);
+                ++emptyPos = 0;
+
+				menu.Show();
+				} 
 				break;
 			default:
 				menu.ProcessInput();
