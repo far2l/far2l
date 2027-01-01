@@ -34,7 +34,10 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "headers.hpp"
 
 #include <limits>
+#include <malloc.h>
+
 #include "fileedit.hpp"
+#include "FileLinkDetector.hpp"
 #include "keyboard.hpp"
 #include "codepage.hpp"
 #include "lang.hpp"
@@ -72,6 +75,8 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "wakeful.hpp"
 #include "DlgGuid.hpp"
 #include "filelist.hpp"
+#include "printersupport.hpp"
+#include "fileedit2options.hpp"
 
 #include "fileedit2options.hpp"
 #include "printersupport.hpp"
@@ -133,10 +138,10 @@ bool dlgOpenEditor(FARString &strFileName, UINT &codepage)
 		{DI_DOUBLEBOX, 3,  1, 72, 8, {}, 0, Msg::EditTitle},
 		{DI_TEXT,      5,  2, 0,  2, {}, 0, Msg::EditOpenCreateLabel},
 		{DI_EDIT,      5,  3, 70, 3, {(DWORD_PTR)HistoryName}, DIF_FOCUS | DIF_HISTORY | DIF_EDITEXPAND | DIF_EDITPATH, L""},
-		{DI_TEXT,      3,  4, 0,  4, {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,      3,  4, 0,  4, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR), L""},
 		{DI_TEXT,      5,  5, 0,  5, {}, 0, Msg::EditCodePage},
 		{DI_COMBOBOX,  25, 5, 70, 5, {}, DIF_DROPDOWNLIST | DIF_LISTWRAPMODE | DIF_LISTAUTOHIGHLIGHT, L""},
-		{DI_TEXT,      3,  6, 0,  6, {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,      3,  6, 0,  6, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR), L""},
 		{DI_BUTTON,    0,  7, 0,  7, {}, DIF_DEFAULT | DIF_CENTERGROUP, Msg::Ok},
 		{DI_BUTTON,    0,  7, 0,  7, {}, DIF_CENTERGROUP, Msg::Cancel}
 	};
@@ -242,17 +247,17 @@ bool dlgSaveFileAs(FARString &strFileName, int &TextFormat, UINT &codepage, bool
 		{DI_DOUBLEBOX,   3,  1,  72, 15, {}, 0, Msg::EditTitle},
 		{DI_TEXT,        5,  2,  0,  2,  {}, 0, Msg::EditSaveAs},
 		{DI_EDIT,        5,  3,  70, 3,  {(DWORD_PTR)HistoryName}, DIF_FOCUS | DIF_HISTORY | DIF_EDITEXPAND | DIF_EDITPATH, L""},
-		{DI_TEXT,        3,  4,  0,  4,  {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,        3,  4,  0,  4,  {}, (Opt.Backend.UseModernLook ? 0 : DIF_SEPARATOR), L""},
 		{DI_TEXT,        5,  5,  0,  5,  {}, 0, Msg::EditCodePage},
 		{DI_COMBOBOX,    25, 5,  70, 5,  {}, DIF_DROPDOWNLIST | DIF_LISTWRAPMODE | DIF_LISTAUTOHIGHLIGHT, L""},
 		{DI_CHECKBOX,    5,  6,  0,  6,  {AddSignature}, DIF_DISABLE, Msg::EditAddSignature},
-		{DI_TEXT,        3,  7,  0,  7,  {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,        3,  7,  0,  7,  {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR), L""},
 		{DI_TEXT,        5,  8,  0,  8,  {}, 0, Msg::EditSaveAsFormatTitle},
 		{DI_RADIOBUTTON, 5,  9,  0,  9,  {}, DIF_GROUP, Msg::EditSaveOriginal},
 		{DI_RADIOBUTTON, 5,  10, 0,  10, {}, 0, Msg::EditSaveDOS},
 		{DI_RADIOBUTTON, 5,  11, 0,  11, {}, 0, Msg::EditSaveUnix},
 		{DI_RADIOBUTTON, 5,  12, 0,  12, {}, 0, Msg::EditSaveMac},
-		{DI_TEXT,        3,  13, 0,  13, {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,        3,  13, 0,  13, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR), L""},
 		{DI_BUTTON,      0,  14, 0,  14, {}, DIF_DEFAULT | DIF_CENTERGROUP, Msg::Ok},
 		{DI_BUTTON,      0,  14, 0,  14, {}, DIF_CENTERGROUP, Msg::Cancel}
 	};
@@ -294,14 +299,106 @@ bool dlgSaveFileAs(FARString &strFileName, int &TextFormat, UINT &codepage, bool
 const FileEditor *FileEditor::CurrentEditor = nullptr;
 
 FileEditor::FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine, int StartChar,
-		const wchar_t *PluginData, int OpenModeExstFile)
+		const wchar_t *PluginData, int OpenModeExstFile, std::vector<ReturnLocation> ReturnStack,
+		FARString FileLinkBasePath)
 	:
-	EditMenuBar(nullptr), BadConversion(false), SaveAsTextFormat(0)
+	EditMenuBar(nullptr), BadConversion(false), SaveAsTextFormat(0), m_FileLinkReturnStack(std::move(ReturnStack)),
+	m_FileLinkBasePath(std::move(FileLinkBasePath))
 {
 	ScreenObject::SetPosition(0, 0, ScrX, ScrY);
 	Flags.Set(InitFlags);
 	Flags.Set(FFILEEDIT_FULLSCREEN);
 	Init(NewFileHolder, codepage, nullptr, InitFlags, StartLine, StartChar, PluginData, OpenModeExstFile);
+}
+
+bool FileEditor::FollowFileLink(const wchar_t *line, size_t lineLength, int cursorPos)
+{
+	FileLinkDetector detector(m_FileLinkBasePath.IsEmpty() ? strFullFileName.CPtr() : m_FileLinkBasePath.CPtr(),
+			!m_FileLinkBasePath.IsEmpty());
+	FileLinkTarget target = detector.Get(line, lineLength, cursorPos);
+	if (!target)
+		return false;
+
+	std::vector<ReturnLocation> returnStack = m_FileLinkReturnStack;
+	ReturnLocation current;
+	current.Path = strFullFileName;
+	current.Line = m_editor->NumLine + 1;
+	current.Column = m_editor->CurLine->GetCurPos() + 1;
+	current.Holder = FHP;
+	current.EditorFlags = Flags.Flags;
+	current.FileLinkBasePath = m_FileLinkBasePath;
+	returnStack.push_back(std::move(current));
+
+	const QuitPreparation preparation = PrepareToQuit(1, true);
+	if (preparation == QuitPreparation::Cancelled || preparation == QuitPreparation::Failed)
+		return true;
+	returnStack.back().Path = strFullFileName;
+
+	const DWORD destinationFlags = Flags.Check(FFILEEDIT_ENABLEF6) ? FFILEEDIT_ENABLEF6 : 0;
+	auto *destination = new FileEditor(std::make_shared<FileHolder>(target.Path), CP_AUTODETECT, destinationFlags,
+			target.Line, target.Column, nullptr, FEOPMODE_ALWAYSNEW, std::move(returnStack));
+	if (destination->GetExitCode() != -1) {
+		delete destination;
+		return true;
+	}
+	CommitQuit();
+	return true;
+}
+
+bool FileEditor::ReturnFromFileLink()
+{
+	if (m_FileLinkReturnStack.empty())
+		return false;
+
+	std::vector<ReturnLocation> returnStack = m_FileLinkReturnStack;
+	ReturnLocation target = std::move(returnStack.back());
+	returnStack.pop_back();
+	const DWORD attr = apiGetFileAttributes(target.Path);
+	if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+		auto appendLocation = [](std::wstring &text, const ReturnLocation &location) {
+			text += PointToName(location.Path.CPtr());
+			if (location.Line > 0) {
+				text += L":";
+				text += std::to_wstring(location.Line);
+				if (location.Column > 0) {
+					text += L":";
+					text += std::to_wstring(location.Column);
+				}
+			}
+		};
+
+		std::wstring warning = L"Cannot return to ";
+		appendLocation(warning, target);
+		warning += L"; file is unavailable";
+		if (!returnStack.empty()) {
+			warning += L"; more parents: [";
+			for (size_t i = returnStack.size(); i > 0; --i) {
+				if (i != returnStack.size())
+					warning += L"; ";
+				appendLocation(warning, returnStack[i - 1]);
+			}
+			warning += L"]";
+		}
+		Message(MSG_WARNING, 1, Msg::EditTitle, warning.c_str(), Msg::Ok);
+		return true;
+	}
+
+	const QuitPreparation preparation = PrepareToQuit(1, true);
+	if (preparation == QuitPreparation::Cancelled || preparation == QuitPreparation::Failed)
+		return true;
+
+	FileHolderPtr holder = target.Holder
+			&& wcscmp(target.Holder->GetPathName().CPtr(), target.Path.CPtr()) == 0
+			? target.Holder
+			: std::make_shared<FileHolder>(target.Path);
+	auto *destination = new FileEditor(holder, CP_AUTODETECT, target.EditorFlags, target.Line, target.Column,
+		nullptr, FEOPMODE_ALWAYSNEW, std::move(returnStack), target.FileLinkBasePath);
+	if (destination->GetExitCode() != -1) {
+		delete destination;
+		return true;
+	}
+	CommitQuit();
+	return true;
 }
 
 FileEditor::FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine, int StartChar,
@@ -374,7 +471,8 @@ FileEditor::~FileEditor()
 	delete m_editor;
 
 	m_editor = nullptr;
-	CurrentEditor = nullptr;
+	if (CurrentEditor == this)
+		CurrentEditor = nullptr;
 
 	delete EditNamesList;
 
@@ -457,7 +555,7 @@ void FileEditor::Init(FileHolderPtr NewFileHolder, UINT codepage, const wchar_t 
 
 	// int FramePos=FrameManager->FindFrameByFile(MODALTYPE_EDITOR,FullFileName);
 	// if (FramePos!=-1)
-	if (Flags.Check(FFILEEDIT_ENABLEF6)) {
+	if (Flags.Check(FFILEEDIT_ENABLEF6) && OpenModeExstFile != FEOPMODE_ALWAYSNEW) {
 		// if (Flags.Check(FFILEEDIT_ENABLEF6))
 		int FramePos = FrameManager->FindFrameByFile(MODALTYPE_EDITOR, strFullFileName);
 
@@ -617,7 +715,7 @@ void FileEditor::Init(FileHolderPtr NewFileHolder, UINT codepage, const wchar_t 
 		EditKeyBar.Hide0();
 
 	EditMenuBar = new EditorMenuBar();
-	EditMenuBar->SetPosition(X1, Y1 + (TitleBarVisible ? 1 : 0), X2, Y1 + (TitleBarVisible ? 1 : 0));
+	EditMenuBar->SetPosition(X1, Y1  /*+ (TitleBarVisible ? 1 : 0)*/, X2, Y1 /*+ (TitleBarVisible ? 1 : 0)*/);
 	// if (!MenuBarVisible) EditMenuBar->Hide0();
 	EditMenuBar->Show();
 
@@ -699,7 +797,7 @@ void FileEditor::Show()
 		m_editor->SetPosition(0, vGap, ScrX, ScrY - (KeyBarVisible ? 1 : 0));
 
 		if (MenuBarVisible) {
-			EditMenuBar->SetPosition(0, TitleBarVisible ? 1 : 0, ScrX, TitleBarVisible ? 1 : 0);
+			EditMenuBar->SetPosition(0, /*TitleBarVisible ? 1 :*/ 0, ScrX, /*TitleBarVisible ? 1 : */ 0);
 			EditMenuBar->Show();
 		}
 	}
@@ -769,6 +867,87 @@ static void EditorConfigOrgConflictMessage(const FARString &value, const struct 
 	}
 	Message(MSG_WARNING, 1, Msg::EditorConfigOrgConflict,
 		Msg::EditorConfigOrgFile, value, problem, L"", disable_line1, disable_line2, Msg::Ok);
+}
+
+FileEditor::SaveOperation FileEditor::SaveCurrentFile(FarKey Key)
+{
+	FARString strOldCurDir;
+	apiGetCurrentDirectory(strOldCurDir);
+
+	for (;;) {
+		if (Key == KEY_F2 && apiPathIsFile(strFullFileName)) {
+			Flags.Clear(FFILEEDIT_SAVETOSAVEAS);
+		} else if (!Flags.Check(FFILEEDIT_SAVETOSAVEAS)) {
+			FARString strDir = strFullFileName;
+			if (CutToSlash(strDir, false) && !IsLocalRootPath(strDir) && !apiPathIsDir(strDir))
+				Flags.Set(FFILEEDIT_SAVETOSAVEAS);
+		}
+
+		UINT codepage = m_codepage;
+		bool SaveAs = Key == KEY_SHIFTF2 || Flags.Check(FFILEEDIT_SAVETOSAVEAS);
+		int NameChanged = FALSE;
+		FARString strFullSaveAsName = strFullFileName;
+
+		if (SaveAs) {
+			FARString strSaveAsName = Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName;
+			bool AddSignature = DecideAboutSignature();
+			if (!dlgSaveFileAs(strSaveAsName, SaveAsTextFormat, codepage, AddSignature))
+				return SaveOperation::DialogCancelled;
+
+			m_AddSignature = AddSignature ? FB_YES : FB_NO;
+			apiExpandEnvironmentStrings(strSaveAsName, strSaveAsName);
+			NameChanged = StrCmpI(strSaveAsName,
+					Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName);
+
+			if (!NameChanged)
+				FarChDir(strStartDir);
+
+			if (NameChanged && !AskOverwrite(strSaveAsName)) {
+				FarChDir(strOldCurDir);
+				return SaveOperation::Cancelled;
+			}
+
+			ConvertNameToFull(strSaveAsName, strFullSaveAsName);
+			if (!NameChanged)
+				FarChDir(strOldCurDir);
+		}
+
+		ShowConsoleTitle();
+		FarChDir(strStartDir);
+		const int saveResult = SaveFile(strFullSaveAsName, 0, SaveAs, SaveAsTextFormat, codepage,
+				DecideAboutSignature());
+
+		if (saveResult == SAVEFILE_ERROR) {
+			WINPORT(SetLastError)(SysErrorCode);
+			if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave, strFileName,
+					Msg::Retry, Msg::Cancel))
+				return SaveOperation::Failed;
+			continue;
+		}
+		if (saveResult == SAVEFILE_CANCEL)
+			return SaveOperation::Cancelled;
+		if (saveResult == SAVEFILE_DISCARDED)
+			return SaveOperation::Discarded;
+
+		const bool bInPlace = m_codepage == codepage;
+		if (!bInPlace) {
+			m_editor->FreeAllocatedData();
+			m_editor->InsertString(nullptr, 0);
+		}
+
+		SetFileName(strFullSaveAsName);
+		SetCodePage(codepage);
+
+		if (!bInPlace) {
+			Message(MSG_WARNING, 1, L"WARNING!", L"Editor will be reopened with new file!", Msg::Ok);
+			if (!ReloadFile(strFullSaveAsName))
+				return SaveOperation::Saved;
+		}
+
+		ShowConsoleTitle();
+		Show();
+		return SaveOperation::Saved;
+	}
 }
 
 int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
@@ -957,127 +1136,16 @@ int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 				return TRUE;
 			}
 			case KEY_F2:
-			case KEY_SHIFTF2: {
-				BOOL Done = FALSE;
-				FARString strOldCurDir;
-				apiGetCurrentDirectory(strOldCurDir);
-
-				while (!Done)		// бьемся до упора
-				{
-					if (Key == KEY_F2 && apiPathIsFile(strFullFileName)) {
-						Flags.Clear(FFILEEDIT_SAVETOSAVEAS);
-					} else if (!Flags.Check(FFILEEDIT_SAVETOSAVEAS)) {
-						FARString strDir = strFullFileName;
-						if (CutToSlash(strDir, false)			// проверим путь к файлу, может его уже снесли...
-								&& !IsLocalRootPath(strDir)		// В корне?
-								&& !apiPathIsDir(strDir))		// каталог существует?
-						{
-							Flags.Set(FFILEEDIT_SAVETOSAVEAS);
-						}
-					}
-
-					UINT codepage = m_codepage;
-					bool SaveAs = Key == KEY_SHIFTF2 || Flags.Check(FFILEEDIT_SAVETOSAVEAS);
-					int NameChanged = FALSE;
-					FARString strFullSaveAsName = strFullFileName;
-
-					if (SaveAs) {
-						FARString strSaveAsName =
-								Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName;
-
-						bool AddSignature = DecideAboutSignature();
-						if (!dlgSaveFileAs(strSaveAsName, SaveAsTextFormat, codepage, AddSignature))
-							return FALSE;
-
-						m_AddSignature = AddSignature ? FB_YES : FB_NO;
-
-						apiExpandEnvironmentStrings(strSaveAsName, strSaveAsName);
-						NameChanged = StrCmpI(strSaveAsName,
-								(Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName));
-
-						if (!NameChanged)
-							FarChDir(strStartDir);	// ПОЧЕМУ? А нужно ли???
-
-						if (NameChanged) {
-							if (!AskOverwrite(strSaveAsName)) {
-								FarChDir(strOldCurDir);
-								return TRUE;
-							}
-						}
-
-						ConvertNameToFull(strSaveAsName, strFullSaveAsName);	// BUGBUG, не проверяем имя на правильность
-						// это не про нас, про нас ниже, все куда страшнее
-						/*FARString strFileNameTemp = strSaveAsName;
-
-						if(!SetFileName(strFileNameTemp))
-						{
-							WINPORT(SetLastError)(ERROR_INVALID_NAME);
-								Message(MSG_WARNING|MSG_ERRORTYPE,1,Msg::EditTitle,strFileNameTemp,Msg::Ok);
-							if(!NameChanged)
-								FarChDir(strOldCurDir);
-							continue;
-							//return FALSE;
-						} */
-
-						if (!NameChanged)
-							FarChDir(strOldCurDir);
-					}
-
-					ShowConsoleTitle();
-					FarChDir(strStartDir);	//???
-					int SaveResult = SaveFile(strFullSaveAsName, 0, SaveAs, SaveAsTextFormat, codepage,
-							DecideAboutSignature());
-
-					if (SaveResult == SAVEFILE_ERROR) {
-						WINPORT(SetLastError)(SysErrorCode);
-
-						if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave,
-									strFileName, Msg::Retry, Msg::Cancel)) {
-							Done = TRUE;
-							break;
-						}
-					} else if (SaveResult == SAVEFILE_SUCCESS) {
-						// здесь идет полная жопа, проверка на ошибки вообще пока отсутствует
-						{
-							bool bInPlace =
-									/*(!IsUnicodeOrUtfCodePage(m_codepage) && !IsUnicodeOrUtfCodePage(codepage)) || */
-									(m_codepage == codepage);
-
-							if (!bInPlace) {
-								m_editor->FreeAllocatedData();
-								m_editor->InsertString(nullptr, 0);
-							}
-
-							SetFileName(strFullSaveAsName);
-							SetCodePage(codepage);
-
-							if (!bInPlace) {
-								Message(MSG_WARNING, 1, L"WARNING!",
-										L"Editor will be reopened with new file!", Msg::Ok);
-								if (!ReloadFile(strFullSaveAsName))
-									return TRUE;
-								// TODO: возможно подобный ниже код здесь нужен (copy/paste из FileEditor::Init()). оформить его нужно по иному
-								// if(!Opt.Confirm.Esc && UserBreak && ExitCode==XC_LOADING_INTERRUPTED && FrameManager)
-								// FrameManager->RefreshFrame();
-							}
-
-							// перерисовывать надо как минимум когда изменилась кодировка или имя файла
-							ShowConsoleTitle();
-							Show();		//!!! BUGBUG
-						}
-						Done = TRUE;
-					} else {
-						Done = TRUE;
-						break;
-					}
-				}
-
-				return TRUE;
+			case KEY_SHIFTF2:
+			{
+				const SaveOperation result = SaveCurrentFile(Key);
+				return result == SaveOperation::Saved || result == SaveOperation::Discarded;
 			}
+
 			// $ 30.05.2003 SVS - Shift-F4 в редакторе/вьювере позволяет открывать другой редактор/вьювер (пока только редактор)
 			case KEY_SHIFTF4: {
 				if (!Opt.OnlyEditorViewerUsed && GetCanLoseFocus())
-					CtrlObject->Cp()->ActivePanel->ProcessKey(Key);
+					CtrlObject->Cp()->ActiveTab().ActivePanel->ProcessKey(Key);
 
 				return TRUE;
 			}
@@ -1097,7 +1165,7 @@ int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 					strFullFileNameTemp+= L"/.";	// для вваливания внутрь :-)
 				}
 
-				Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+				Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 
 				if (Flags.Check(FFILEEDIT_NEW)
 						|| (ActivePanel && ActivePanel->FindFile(strFileName) == -1))		// Mantis#279
@@ -1218,8 +1286,9 @@ int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 						switch (Res) {
 							case 0:
 
-								if (!ProcessKey(KEY_F2))	// попытка сначала сохранить
-									NeedQuestion = 0;
+								if (!ProcessKey(KEY_F2)) { // попытка сначала сохранить
+									return FALSE;
+								}
 
 								FirstSave = 0;
 								break;
@@ -1334,7 +1403,7 @@ int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 	return TRUE;
 }
 
-int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
+FileEditor::QuitPreparation FileEditor::PrepareToQuit(int FirstSave, bool NeedQuestion)
 {
 	SudoClientRegion sdc_rgn;
 	FARString strOldCurDir;
@@ -1348,10 +1417,7 @@ int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
 			SaveCode = SaveFile(strFullFileName, FirstSave, 0, FALSE);
 		}
 
-		if (SaveCode == SAVEFILE_CANCEL)
-			break;
-
-		if (SaveCode == SAVEFILE_SUCCESS) {
+		if (SaveCode == SAVEFILE_SUCCESS || SaveCode == SAVEFILE_DISCARDED) {
 			/*
 				$ 09.02.2002 VVM
 				+ Обновить панели, если писали в текущий каталог
@@ -1361,31 +1427,65 @@ int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
 					UpdateFileList();
 				}
 			}
+			FarChDir(strOldCurDir);
+			return SaveCode == SAVEFILE_DISCARDED ? QuitPreparation::Discarded : QuitPreparation::Saved;
+		}
 
-			FrameManager->DeleteFrame();
-			SetExitCode(XC_QUIT);
-			break;
+		if (SaveCode == SAVEFILE_CANCEL) {
+			FarChDir(strOldCurDir);
+			return QuitPreparation::Cancelled;
 		}
 
 		if (!StrCmp(strFileName, Msg::NewFileName)) {
-			if (!ProcessKey(KEY_SHIFTF2)) {
-				FarChDir(strOldCurDir);
-				return FALSE;
-			} else
-				break;
+			const SaveOperation saveResult = SaveCurrentFile(KEY_SHIFTF2);
+			QuitPreparation quitResult = QuitPreparation::Failed;
+			switch (saveResult) {
+				case SaveOperation::Saved:
+					quitResult = QuitPreparation::SavedAs;
+					break;
+				case SaveOperation::Discarded:
+					quitResult = QuitPreparation::Discarded;
+					break;
+				case SaveOperation::Failed:
+					break;
+				case SaveOperation::Cancelled:
+				case SaveOperation::DialogCancelled:
+					quitResult = QuitPreparation::Cancelled;
+					break;
+			}
+			if (quitResult == QuitPreparation::SavedAs
+					&& apiGetFileAttributes(strFullFileName) != INVALID_FILE_ATTRIBUTES)
+				UpdateFileList();
+			FarChDir(strOldCurDir);
+			return quitResult;
 		}
 
 		WINPORT(SetLastError)(SysErrorCode);
 
 		if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave, strFileName,
-					Msg::Retry, Msg::Cancel))
-			break;
+					Msg::Retry, Msg::Cancel)) {
+			FarChDir(strOldCurDir);
+			return QuitPreparation::Failed;
+		}
 
 		FirstSave = 0;
 	}
+	}
 
-	FarChDir(strOldCurDir);
-	return (unsigned int)GetExitCode() == XC_QUIT;
+void FileEditor::CommitQuit()
+{
+	FrameManager->DeleteFrame();
+	SetExitCode(XC_QUIT);
+}
+
+int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
+{
+	const QuitPreparation preparation = PrepareToQuit(FirstSave, NeedQuestion);
+	if (preparation == QuitPreparation::Cancelled || preparation == QuitPreparation::Failed
+			|| preparation == QuitPreparation::SavedAs)
+		return FALSE;
+	CommitQuit();
+	return TRUE;
 }
 
 // сюды плавно переносить код из Editor::ReadFile()
@@ -1535,6 +1635,7 @@ int FileEditor::LoadFile(const wchar_t *Name, int &UserBreak)
 	UINT64 FileSize = 0;
 	EditFile.GetSize(FileSize);
 	DWORD StartTime = WINPORT(GetTickCount)();
+	bool ProgressShown = false;
 
 	// Enable bulk loading mode for faster file loading
 	m_editor->BeginBulkLoad();
@@ -1564,7 +1665,9 @@ int FileEditor::LoadFile(const wchar_t *Name, int &UserBreak)
 					Percent = 100;
 				}
 			}
-			Editor::EditorShowMsg(Msg::EditTitle, Msg::EditReading, Name, Percent);
+			Editor::EditorShowMsg(Msg::EditTitle, Msg::EditReading, Name, Percent,
+					ProgressShown ? MSG_KEEPBACKGROUND : 0);
+			ProgressShown = true;
 
 			if (CheckForEscSilent()) {
 				if (ConfirmAbortOp()) {
@@ -1651,7 +1754,7 @@ bool FileEditor::ReloadFile(const wchar_t *Name)
 
 // TextFormat и Codepage используются ТОЛЬКО, если bSaveAs = true!
 void FileEditor::SaveContent(const wchar_t *Name, BaseContentWriter *Writer, bool bSaveAs, int TextFormat,
-		UINT codepage, bool AddSignature, int Phase)
+		UINT codepage, bool AddSignature, int Phase, bool &ProgressShown)
 {
 	DWORD dwSignature = 0;
 	DWORD SignLength = 0;
@@ -1699,12 +1802,14 @@ void FileEditor::SaveContent(const wchar_t *Name, BaseContentWriter *Writer, boo
 
 		if (CurTime - StartTime > RedrawTimeout) {
 			StartTime = CurTime;
+			DWORD MsgFlags = ProgressShown ? MSG_KEEPBACKGROUND : 0;
+			ProgressShown = true;
 			if (Phase == 0)
 				Editor::EditorShowMsg(Msg::EditTitle, Msg::EditSaving, Name,
-						(int)(LineNumber * 50 / m_editor->NumLastLine));
+						(int)(LineNumber * 50 / m_editor->NumLastLine), MsgFlags);
 			else
 				Editor::EditorShowMsg(Msg::EditTitle, Msg::EditSaving, Name,
-						(int)(50 + (LineNumber * 50 / m_editor->NumLastLine)));
+						(int)(50 + (LineNumber * 50 / m_editor->NumLastLine)), MsgFlags);
 		}
 
 		const wchar_t *EndSeq;
@@ -1803,7 +1908,7 @@ int FileEditor::SaveFile(const wchar_t *Name, int Ask, bool bSaveAs, int TextFor
 					break;
 				case 1:							// Not Save
 					m_editor->TextChanged(0);	// 10.08.2000 skv: TextChanged() support;
-					return SAVEFILE_SUCCESS;
+					return SAVEFILE_DISCARDED;
 			}
 		}
 	}
@@ -1989,10 +2094,11 @@ int FileEditor::SaveFile(const wchar_t *Name, int Ask, bool bSaveAs, int TextFor
 		SetCursorType(FALSE, 0);
 		TPreRedrawFuncGuard preRedrawFuncGuard(Editor::PR_EditorShowMsg);
 
+		bool ProgressShown = false;
 		try {
 			EcoString::sDebugPrintStats("save phase 0");
 			ContentMeasurer cm;
-			SaveContent(Name, &cm, bSaveAs, TextFormat, codepage, AddSignature, 0);
+			SaveContent(Name, &cm, bSaveAs, TextFormat, codepage, AddSignature, 0, ProgressShown);
 
 			try {
 				File EditFile;
@@ -2018,7 +2124,7 @@ int FileEditor::SaveFile(const wchar_t *Name, int Ask, bool bSaveAs, int TextFor
 
 				EcoString::sDebugPrintStats("save phase 1");
 				ContentSaver cs(EditFile);
-				SaveContent(Name, &cs, bSaveAs, TextFormat, codepage, AddSignature, 1);
+				SaveContent(Name, &cs, bSaveAs, TextFormat, codepage, AddSignature, 1, ProgressShown);
 				cs.Flush();
 
 				EditFile.SetEnd();
@@ -2084,11 +2190,59 @@ int FileEditor::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 
 	// Activate menu bar
 	if (MenuBarVisible) {
-		int pos = TitleBarVisible ? 1 : 0;
-		if (MouseEvent->dwMousePosition.Y == pos && (MouseEvent->dwButtonState & 3) && !MouseEvent->dwEventFlags) {
+		int pos = /* TitleBarVisible ? 1 : */ 0;
+		if (MouseEvent->dwMousePosition.Y == pos + Y1 && (MouseEvent->dwButtonState & 3) && !MouseEvent->dwEventFlags) {
 			EditorShellOptions(0, MouseEvent, this);
 			return TRUE;
 		}
+	}
+
+	if (TitleBarVisible && Opt.Backend.UseModernLook) {
+		int pos = MenuBarVisible ? 1 : 0;
+		int MsX = MouseEvent->dwMousePosition.X - X1;
+
+		if (MouseEvent->dwEventFlags == MOUSE_MOVED) {
+			if (MouseEvent->dwMousePosition.Y != pos + Y1) {
+				if (TabHovered) {
+					TabHovered = 0;
+					ShowStatus();
+				}
+			}
+			else {
+				for(int i = 0; i < (int)tabPos.size(); ++i) {
+					if (MsX >= tabPos[i].x && MsX <= tabPos[i].x + tabPos[i].w) {
+						TabHovered = i + 1;
+						ShowStatus();
+						// return TRUE;
+					}
+				}
+			}
+		}
+
+		if ((MouseEvent->dwButtonState & 3) && MouseEvent->dwMousePosition.Y == pos + Y1) {
+			for(int i = 0; i < (int)tabPos.size(); ++i) {
+				if (MsX >= tabPos[i].x && MsX <= tabPos[i].x + tabPos[i].w) {
+					Frame* editor = FrameManager->getWindowByTypeAndIndex(MODALTYPE_EDITOR, i);
+					if (editor) {
+						FrameManager->ActivateFrame(editor);
+						ShowStatus();
+						return TRUE;
+					}
+				}
+			}
+		}
+	}
+
+	bool right_down = (MouseEvent->dwButtonState & RIGHTMOST_BUTTON_PRESSED) != 0;
+	bool any_down = (MouseEvent->dwControlKeyState & (SHIFT_PRESSED | LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED | LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
+	if (right_down && !any_down
+			&& !(MouseEvent->dwEventFlags & MOUSE_MOVED)
+			&& MouseEvent->dwMousePosition.X >= X1 && MouseEvent->dwMousePosition.X <= X2
+			&& MouseEvent->dwMousePosition.Y >= Y1 && MouseEvent->dwMousePosition.Y <= Y2) {
+		int X = MouseEvent->dwMousePosition.X;
+		int Y = MouseEvent->dwMousePosition.Y;
+		EditorRightMenu(this, X + 1, std::max(Y - 10, Y1));
+		return TRUE;
 	}
 
 	if (!EditKeyBar.ProcessMouse(MouseEvent))
@@ -2116,8 +2270,10 @@ void FileEditor::ShowConsoleTitle()
 
 void FileEditor::SetScreenPosition()
 {
+	Hint(X1, Y1, X2, Y2, HintEditor, HintObjectNone);
 	if (Flags.Check(FFILEEDIT_FULLSCREEN)) {
 		SetPosition(0, 0, ScrX, ScrY);
+		Hint(0, 0, ScrX, ScrY, HintEditor, HintObjectNone);
 	}
 	if (m_editor) {
 		int newY1 = Y1 + (TitleBarVisible ? 1 : 0) + (MenuBarVisible ? 1 : 0);
@@ -2312,13 +2468,89 @@ static const struct CharCodeFmtInfo
 	{ L"%04Xh", 6, L" (%X)", 5}
 };
 
+#include "tabbar.hpp"
+
+int FileEditor::joinLeafsWithOffsets(const std::vector<std::wstring>& v, size_t maxWidth) 
+{
+    if (v.empty()) return 0;
+
+	std::vector<std::wstring> leafs = compactifyFileNamesUpTo(v);
+	FARString strLocalTitle;
+	GetTitle(strLocalTitle);
+
+	int x1 = WhereX();
+
+    tabPos.clear();
+
+    --maxWidth; // first file has icon too
+    std::wstring separator = L"║📜";
+    size_t N = leafs.size();
+    size_t sepWidth = separator.size();
+
+    // Total width consumed by separators
+    size_t totalSepWidth = sepWidth * (N - 1);
+
+    if (maxWidth <= totalSepWidth) {
+        // Not enough space even for separators → return empty
+        return 0;
+    }
+
+    // Minimum width per leaf
+    size_t minLeafWidth = (maxWidth - totalSepWidth) / N;
+
+    // First pass: compute actual widths for each leaf
+    std::vector<size_t> leafWidths(N);
+
+    for (size_t i = 0; i < N; ++i) {
+        size_t full = leafs[i].size();
+        leafWidths[i] = std::max(minLeafWidth, std::min(full, minLeafWidth));
+    }
+
+    // Second pass: distribute remaining space
+    size_t usedWidth = totalSepWidth;
+    for (size_t w : leafWidths)
+        usedWidth += w;
+
+    size_t remaining = (maxWidth > usedWidth ? maxWidth - usedWidth : 0);
+
+    // Distribute remaining space greedily
+    for (size_t i = 0; i < N && remaining > 0; ++i) {
+        size_t full = leafs[i].size();
+        size_t current = leafWidths[i];
+
+        if (current < full) {
+            size_t add = std::min(full - current, remaining);
+            leafWidths[i] += add;
+            remaining -= add;
+        }
+    }
+
+    // Third pass: render
+    for (size_t i = 0; i < N; ++i) {
+
+		bool active = v[i] == strLocalTitle.CPtr();
+		uint64_t color2 = SoftenItemColor(FarColorToReal(COL_EDITORSTATUS), active ? 1 : 0, i + 1 == (size_t)TabHovered, active ? 0 : 1, 0);
+		SetColor(color2);
+
+        std::wstring leaf = shortenLeaf(leafs[i], leafWidths[i]);
+
+		FARString strTab = leafs[i];
+		tabPos.push_back({ strTab, WhereX(), (int)strTab.CellsCount() });
+
+		if(i > 0) FS << L"║";
+		FS << (active ? L"📲" /* L"📜" */ : L"📱" /* L"📝" */);
+		FS << strTab;
+    }
+    return WhereX() - x1;
+}
+
 void FileEditor::ShowStatus()
 {
 	if (m_editor->Locked() || !TitleBarVisible)
 		return;
 
 	SetFarColor(COL_EDITORSTATUS);
-	GotoXY(X1, Y1);		//??
+	GotoXY(X1, Y1 + (MenuBarVisible ? 1 : 0));		//??
 	FARString strLineStr;
 	FARString strLocalTitle;
 	GetTitle(strLocalTitle);
@@ -2359,17 +2591,21 @@ void FileEditor::ShowStatus()
 	FARString strWrapMode;
 	if (m_editor->GetWordWrap())
 	{
-		strWrapMode = L"WW ";
-	}
+		strWrapMode = /*Opt.Backend.UseModernLook ? L"\x21AB\x2140" :*/ L"WW ";
+	}                                                  
+
 	FARString strTabMode;
-	strTabMode.Format(L"%c%d", m_editor->GetConvertTabs() ? 'S' : 'T', m_editor->GetTabSize());
+	strTabMode.Format(L"%ls%d", m_editor->GetConvertTabs() 
+		? (/*Opt.Backend.UseModernLook ? L"\x21AD" :*/ L"S")
+		: (/*Opt.Backend.UseModernLook ? L"\x21F0" :*/ L"T"), 
+		m_editor->GetTabSize());
 
 	FARString str_codepage;
 	ShortReadableCodepageName(m_codepage,str_codepage);
 	FormatString FString;
 	FString << fmt::Cells() << fmt::LeftAlign()
-			<< (m_editor->Flags.Check(FEDITOR_MODIFIED) ? L'*' : L' ')
-			<< (m_editor->Flags.Check(FEDITOR_LOCKMODE) ? L'-' : L' ')
+			<< (m_editor->Flags.Check(FEDITOR_MODIFIED) ? (Opt.Backend.UseModernLook ? L'★' : L'*') : L' ')
+			<< (m_editor->Flags.Check(FEDITOR_LOCKMODE) ?(Opt.Backend.UseModernLook ? L'🔒' : L'-') : L' ')
 			<< (m_editor->Flags.Check(FEDITOR_PROCESSCTRLQ) ? L'"' : L' ') << strWrapMode << strTabMode << L' '
 			<< fmt::Expand(5) << EOLName(m_editor->GlobalEOL) << L' ' << fmt::Expand(5) << str_codepage << L' '
 			<< fmt::Expand(7) << Msg::EditStatusLine << L' '
@@ -2389,11 +2625,27 @@ void FileEditor::ShowStatus()
 		TitleCells = StatusWidth;
 		StrStatus.Clear();
 	}
+
+	tabPos.clear();
+
 	if (TitleCells > 0) {
-		if (strLocalTitle.CellsCount() > size_t(TitleCells)) {
-			TruncStr(strLocalTitle, TitleCells);
+		if (Opt.Backend.UseModernLook) {
+			// list of tabs
+			std::vector<std::wstring> v1;
+			FrameManager->enumerateWindowsByType(v1, MODALTYPE_EDITOR);
+    		int consumed = joinLeafsWithOffsets(v1, TitleCells);
+            TitleCells -= consumed;
+
+			SetFarColor(COL_EDITORSTATUS);
+			if (TitleCells > 0) FS << fmt::LeftAlign() << fmt::Cells() << fmt::Expand(TitleCells) << L" ";
+			FS << StrStatus;
 		}
-		FS << fmt::LeftAlign() << fmt::Cells() << fmt::Expand(TitleCells) << strLocalTitle << StrStatus;
+		else {
+			if (strLocalTitle.CellsCount() > size_t(TitleCells)) {
+				TruncStr(strLocalTitle, TitleCells);
+			}
+			FS << fmt::LeftAlign() << fmt::Cells() << fmt::Expand(TitleCells) << strLocalTitle << StrStatus;
+		}
 	}
 
 	if (Opt.ViewerEditorClock && Flags.Check(FFILEEDIT_FULLSCREEN)) {
@@ -2401,6 +2653,15 @@ void FileEditor::ShowStatus()
 			Text(X2 - 5, Y1, FarColorToReal(COL_EDITORTEXT), L" ");
 		}
 		ShowTime(FALSE);
+	}
+
+	if(Opt.Backend.UseModernLook && KeyBarVisible) {
+		FARString extra;
+		extra.Format(L"%c%d %d/%d ", 
+			(m_editor->Flags.Check(FEDITOR_MODIFIED) ? L'★' : L' '),
+			m_editor->CurLine->GetCellCurPos() + 1, 
+			m_editor->NumLine + 1, m_editor->NumLastLine).Append(str_codepage);
+		EditKeyBar.Extra(extra);
 	}
 }
 
@@ -2432,7 +2693,7 @@ DWORD FileEditor::EditorGetFileAttributes(const wchar_t *Name)
 */
 BOOL FileEditor::UpdateFileList()
 {
-	Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+	Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 	const wchar_t *FileName = PointToName(strFullFileName);
 	FARString strFilePath, strPanelPath;
 	strFilePath = strFullFileName;
@@ -2887,13 +3148,16 @@ void EditConsoleHistory(HANDLE con_hnd, bool modal)
 		return;
 
 	std::shared_ptr<TempFileHolder> tfh(std::make_shared<TempFileHolder>(histfile, false));
+	FARString fileLinkBasePath;
+	apiGetCurrentDirectory(fileLinkBasePath);
 
 	DWORD EditorFlags = FFILEEDIT_DISABLEHISTORY | FFILEEDIT_NEW | FFILEEDIT_SAVETOSAVEAS;
 	if (!modal)
 		EditorFlags|= FFILEEDIT_ENABLEF6;
 
 	FileEditor *ShellEditor = new (std::nothrow) FileEditor(
-		tfh, CP_UTF8, EditorFlags, std::numeric_limits<int>::max());
+		tfh, CP_UTF8, EditorFlags, std::numeric_limits<int>::max(), -1, nullptr, FEOPMODE_QUERY, {},
+		fileLinkBasePath);
 	if (ShellEditor) {
 		DWORD editorExitCode = ShellEditor->GetExitCode();
 		if (editorExitCode != XC_LOADING_INTERRUPTED && editorExitCode != XC_OPEN_ERROR) {
@@ -2902,6 +3166,8 @@ void EditConsoleHistory(HANDLE con_hnd, bool modal)
 			delete ShellEditor;
 	}
 }
+
+#include "clipmgr.hpp"
 
 void FileEditor::ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey) 
 {
@@ -2919,8 +3185,15 @@ void FileEditor::ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey)
 		if (vMenu == MENU_FILE_HELP) {
 			ProcessKey(KEY_F1);
 		}
+		else if (vMenu == MENU_FILE_CLIPMGR) {
+			const wchar_t* toPaste = g_clipMgr.showMenuToPaste();
+			if (toPaste) {
+				m_editor->Paste(toPaste);
+			}
+		}
 		return;
 	}
+	// handle commands without accelerated keys
 	else if (hMenu == MENU_FILE && vMenu == MENU_FILE_PRINTER) {
 		PrinterSupport ps;
 		if (ps.IsPrinterSetupDialogSupported()) {
@@ -2931,7 +3204,7 @@ void FileEditor::ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey)
 }
 
 int FileEditor::MenuBarPosition() {
-	return TitleBarVisible && MenuBarVisible ? 1 : 0;
+	return /*TitleBarVisible && MenuBarVisible ? 1 : */ 0;
 }
 
 int FileEditor::IsOptionActive(int hMenu, int vMenu) {
@@ -2960,3 +3233,4 @@ int FileEditor::IsOptionActive(int hMenu, int vMenu) {
 	}
 	return FALSE;
 }
+

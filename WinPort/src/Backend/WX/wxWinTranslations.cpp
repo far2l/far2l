@@ -291,7 +291,9 @@ void KeyTracker::OnKeyDown(wxKeyEvent& event, DWORD ticks)
 	_pressed_keys.insert(keycode);
 
 #if defined(wxHAS_RAW_KEY_CODES) && defined(__WXMAC__)
-	if (event.GetKeyCode() == WXK_ALT && event.GetRawKeyCode() == RAW_ALTGR) {
+	if (event.GetKeyCode() == WXK_ALT
+	    && event.GetRawKeyCode() == RAW_ALTGR
+	    && WinPortGetUseRightAltAsAltGr()) {
 		_composing = true;
 	}
 
@@ -675,6 +677,12 @@ wx2INPUT_RECORD::wx2INPUT_RECORD(BOOL KeyDown, const wxKeyEvent& event, const Ke
 	} else if (event.ControlDown() && (!event.AltDown() || g_broadway)) {
 		Event.KeyEvent.dwControlKeyState|= LEFT_CTRL_PRESSED;
 	}
+
+#ifdef __WXMAC__
+	if (event.RawControlDown()) {
+		Event.KeyEvent.dwControlKeyState|= RIGHT_CTRL_PRESSED;
+	}
+#endif
 }
 
 //////////////

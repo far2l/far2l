@@ -37,9 +37,11 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "editor.hpp"
 #include "keybar.hpp"
 #include "fileholder.hpp"
+#include <vector>
 #include "EditorConfigOrg.hpp"
 #include "WideCharToMultiByteBuffer.hpp"
 #include "menubar.hpp"
+#include "tabbar.hpp"
 
 class NamesList;
 
@@ -48,7 +50,8 @@ enum
 {
 	SAVEFILE_ERROR   = 0,		// пытались сохранять, не получилось
 	SAVEFILE_SUCCESS = 1,		// либо успешно сохранили, либо сохранять было не надо
-	SAVEFILE_CANCEL  = 2		// сохранение отменено, редактор не закрывать
+	SAVEFILE_CANCEL  = 2,		// сохранение отменено, редактор не закрывать
+	SAVEFILE_DISCARDED = 3,	// пользователь решил не сохранять изменения
 };
 
 // как открывать
@@ -59,6 +62,7 @@ enum FEOPMODEEXISTFILE
 	FEOPMODE_USEEXISTING = 0x20000000,
 	FEOPMODE_BREAKIFOPEN = 0x30000000,
 	FEOPMODE_RELOAD      = 0x40000000,
+	FEOPMODE_ALWAYSNEW   = 0x50000000,
 };
 
 enum FFILEEDIT_FLAGS
@@ -82,6 +86,16 @@ enum FFILEEDIT_FLAGS
 class FileEditor : public Frame
 {
 public:
+	struct ReturnLocation
+	{
+		FARString Path;
+		int Line{-1};
+		int Column{-1};
+		FileHolderPtr Holder;
+		DWORD EditorFlags{};
+		FARString FileLinkBasePath;
+	};
+
 	struct BaseContentWriter
 	{
 		void EncodeAndWrite(UINT codepage, const wchar_t *Str, size_t Length);
@@ -93,7 +107,8 @@ public:
 	};
 
 	FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine = -1, int StartChar = -1,
-			const wchar_t *PluginData = nullptr, int OpenModeExstFile = FEOPMODE_QUERY);
+			const wchar_t *PluginData = nullptr, int OpenModeExstFile = FEOPMODE_QUERY,
+			std::vector<ReturnLocation> ReturnStack = {}, FARString FileLinkBasePath = {});
 	FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine, int StartChar,
 			const wchar_t *Title, int X1, int Y1, int X2, int Y2, int OpenModeExstFile = FEOPMODE_QUERY);
 	virtual ~FileEditor();
@@ -127,16 +142,23 @@ public:
 	void CodepageChangedByUser() { Flags.Set(FFILEEDIT_CODEPAGECHANGEDBYUSER); }
 	virtual void Show();
 	void SetPluginTitle(const wchar_t *PluginTitle);
+	bool FollowFileLink(const wchar_t *line, size_t lineLength, int cursorPos);
+	bool ReturnFromFileLink();
 	static const FileEditor *CurrentEditor;
 
 	void ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey);
 	int MenuBarPosition();
 	int IsOptionActive(int hMenu, int vMenu);
 
+	InternalEditorBookMark* GetBookmark(){ return m_editor->GetBookmark(); }
+	FARString GetLine(int row, int col, int maxlen){ return m_editor->GetLine(row, col, maxlen); }
+
+	virtual int ProcessDrop(EXT_DROP_EVENT_DATA *DropEvent) { return m_editor->ProcessDrop(DropEvent); }
+
 private:
 	Editor *m_editor;
 	KeyBar EditKeyBar;
-	EditorMenuBar* EditMenuBar;
+	EditorMenuBar* EditMenuBar{nullptr};
 
 	NamesList *EditNamesList;
 	FARString strFileName;
@@ -158,10 +180,26 @@ private:
 	UINT m_codepage{0};	// BUGBUG
 	int SaveAsTextFormat{0};
 	FileHolderPtr FHP;
+	std::vector<ReturnLocation> m_FileLinkReturnStack;
+	FARString m_FileLinkBasePath;
 	std::unique_ptr<EditorConfigOrg> EdCfg;
 	int MenuBarVisible;
+	int TabHovered {0};
+
+	struct TabNameAndPos {
+		FARString name;
+		int x;
+		int w;
+	};
+
+	std::vector<TabNameAndPos> tabPos;
 
 	virtual void DisplayObject();
+	enum class SaveOperation { Saved, Discarded, Cancelled, Failed, DialogCancelled };
+	enum class QuitPreparation { Saved, SavedAs, Discarded, Cancelled, Failed };
+	QuitPreparation PrepareToQuit(int FirstSave, bool NeedQuestion);
+	SaveOperation SaveCurrentFile(FarKey Key);
+	void CommitQuit();
 	int ProcessQuitKey(int FirstSave, BOOL NeedQuestion = TRUE);
 	BOOL UpdateFileList();
 	bool DecideAboutSignature();
@@ -188,7 +226,7 @@ private:
 	bool ReloadFile(const wchar_t *Name);
 	// TextFormat, Codepage и AddSignature используются ТОЛЬКО, если bSaveAs = true!
 	void SaveContent(const wchar_t *Name, BaseContentWriter *Writer, bool bSaveAs, int TextFormat,
-			UINT codepage, bool AddSignature, int Phase);
+			UINT codepage, bool AddSignature, int Phase, bool &ProgressShown);
 	int SaveFile(const wchar_t *Name, int Ask, bool bSaveAs, int TextFormat = 0, UINT Codepage = CP_UTF8,
 			bool AddSignature = false);
 	void SetTitle(const wchar_t *Title);
@@ -204,6 +242,8 @@ private:
 	bool LoadFromCache(EditorCacheParams *pp);
 	FARString ComposeCacheName();
 	void SaveToCache();
+
+	int joinLeafsWithOffsets(const std::vector<std::wstring>& leafs, size_t maxWidth);
 };
 
 bool dlgOpenEditor(FARString &strFileName, UINT &codepage);

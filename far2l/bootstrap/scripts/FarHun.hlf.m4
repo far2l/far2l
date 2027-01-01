@@ -1537,11 +1537,14 @@ jelenlegi verziója nem keres olyan mappákban, amelyek
 megfelelő keresést végez. A #Szűrő# gomb lenyomásával a ~szűrők menüt~@FiltersMenu@
 hívhatjuk be.
 
-    A #.gitignore figyelembevétele# opció kihagyja a helyi Git-tárolók
-#.gitignore# szabályaira illeszkedő fájlokat és mappákat, a követett fájlokat is.
-A #.git# is kimarad. Az opció helyi keresésnél alapértelmezés szerint be van
-kapcsolva. A kizárási minták csak a #.gitignore# fájlokból származnak.
-Kizárt mappában is indítható keresés; a szabályok a tartalmára érvényesek.
+    A #Respect Git ignore rules# opció kihagyja a helyi Git-tárolók figyelmen kívül
+hagyott fájljait és mappáit a #.gitignore#, a tároló és a globális kizárási szabályok
+alapján. A követett fájlok továbbra is kereshetők. Alapértelmezés szerint engedélyezett;
+a #PATH# útvonalon elérhető #git# szükséges hozzá, és modulok paneljein nem használható.
+Git-tárolón kívül nincs hatása. A figyelmen kívül hagyott keresési gyökér is kereshető;
+a tartalmára vonatkozó szabályok továbbra is érvényesek. Git-hiba esetén az érintett
+keresési terület találatai között figyelmen kívül hagyott fájlok is megjelenhetnek;
+a #.git# továbbra is kimarad. Máshol a szűrés folytatódik, és figyelmeztetés jelenik meg.
 
     A #Haladó# gomb meghívja a ~fájlkeresés haladó beállításai~@FindFileAdvanced@
 párbeszédablakot, ahol bővíthető a keresési feltételek rendszere. A "Haladó"
@@ -2122,11 +2125,27 @@ akkor #program.exe !.!# helyett #program.exe "!.!"# kifejezést kell írni.
          Q - a szóközöket tartalmazó neveket idézőjelek közé teszi;
          S - elérési utaknál '/' jelet használ '\\'-helyett;
          F - teljes elérési utat használ;
-         A - ANSI kódolást használ.
+         A - ANSI kódolást használ;
+         U - UTF-8 kódolást használ;
+         W - UTF-16 (Little endian) kódolást használ;
+         B - mindkét panel kijelölt fájljait egyetlen listába gyűjti.
+
+       ^<wrap>A #B# módosító használatakor az ideiglenes fájl tartalmazza a
+kijelölt fájlokat mind az aktív, mind a passzív panelről. A parancs egyszer
+fut le az összes kijelölt fájlra, nem pedig fájlonként egyszer. Hasznos
+különböző paneleken lévő fájlok összehasonlításához.
 
        ^<wrap>Például a #!@@AFQ!# azt jelenti, hogy "fájlnév a kijelölt fájlok
 neveinek listájával, ANSI kódolással, teljes elérési útvonalakkal, szóközt
 tartalmazó fájlnevek idézőjelben".
+
+       ^<wrap>A #!@@BF!# azt jelenti, hogy "fájlnév mindkét panel kijelölt
+fájljainak listájával, teljes elérési útvonalakkal". Példa a felhasználói menüben:
+
+         diff "$(sed -n '1p' "!@@BF!")" "$(sed -n '2p' "!@@BF!")"
+
+       ^<wrap>Jelöljünk ki egy fájlt a bal panelen és egyet a jobb panelen
+(#Insert# billentyűvel), majd futtassuk a parancsot az összehasonlításhoz.
 
     3. ^<wrap>Ha összetett hivatkozást adtunk meg, a !@@! és !$! metakarakter
 eredeti alakjában jelenik meg a menüben. Ezeket a FAR a parancs
@@ -2620,6 +2639,12 @@ a funkcióbillentyűsort
 a vágólapra másolja.
     #Ctrl-U#             Leveszi a keresés találatáról a kiemelést.
 
+    #[Shift-]Tab, Enter# Select previous/next link
+    or #mouse click#     (for URLs starting with https:, http: or mailto:)
+                       in visible part of document (by #[Shift-]Tab#) and open
+                       selected link in system default browser (by #Enter#)
+                       (see checkbox "Enable URL links" in ~Viewer settings~@ViewerSettings@)
+
     Lásd még a ~nézőke makróinak~@KeyMacroViewerList@ listáját.
 
     Megjegyzések:
@@ -2850,6 +2875,7 @@ kurzorpozícióba
    #Ctrl-Shift-0...9#        0-tól 9-ig könyvjelzőt tesz az aktuális
 kurzorpozícióba
    #BalCtrl-0...9#           A 0...9-es könyvjelzőre ugrik
+   #Ctrl-Enter#              Follow link (for URLs starting with https:, http: or mailto:) under cursor in system default browser
    #Shift-Enter#             Beszúrja az aktív panelről az aktuális
 fájlnevet a kurzorpozícióba
    #Ctrl-Shift-Enter#        Beszúrja a passzív panelről az aktuális
@@ -3435,13 +3461,17 @@ $ #Mappa gyorsbillentyűk#
     A mappa gyorsbillentyűkkel a sűrűn használt mappákat egyszerűbben érhetjük
 el, ha a #Ctrl-Shift-0...9# kombináció lenyomásával gyorsbillentyűt rendelünk
 az aktív panel aktuális mappájához. A gyorsbillentyűkhöz rendelt mappákra a
-#JobbCtrl-0...9# lenyomásával válthatunk. Ha a gyorsbillentyűket szövegbeviteli
-sorban használjuk, a FAR beilleszti a sorba a mappa elérési útvonalát.
+#JobbCtrl-0...9# lenyomásával válthatunk. Egy számhoz több mappa is
+rendelhető. Ilyenkor a megjelenő menüből választhatunk. Szövegbeviteli
+sorban a FAR beilleszti a kiválasztott mappa elérési útvonalát.
 
     A ~Parancsok menü~@CmdMenu@ #Mappa gyorsbillentyűk# menüpontjában
 megnézhetjük, beállíthatjuk, szerkeszthetjük vagy törölhetjük a mappákhoz
 rendelt gyorsbillentyűket. A menüben az #Ins# lenyomása a FAR aktív paneljének
-elérési útvonalát rendeli hozzá az aktuális gyorsbillentyűhöz.
+elérési útvonalát hozzáadja az aktuális gyorsbillentyűhöz. A #Jobbra#
+billentyű megnyitja a kiválasztott számhoz tartozó mappák listáját.
+Az #F4# billentyűvel az elérési út és a név szerkeszthető. Ha a név üres,
+a menü az elérési utat jeleníti meg.
 
     Szerkesztéssel (#F4#) pluginnel emulált panelekhez nem rendelhetünk
 gyorsbillentyűt.
@@ -3729,6 +3759,8 @@ akár semmilyen karakter);
 
     #[c,x-z]#     ^<wrap>a szögletes zárójelek közt álló bármelyik karakter.
 Lehet egyedüli, lehet tartomány vagy a kettő kombinációja.
+    #${VAR}# A VAR a környezetből lesz feloldva;
+Hasznos összetett maszkot tenni oda
 
     Például az ftp.exe, fc.exe és az f.ext fájl az f*.ex? maszkkal írható le,
 a *co* maszba belefér a color.ini és az edit.com is, a [c-f,t]*.txt maszknak
@@ -3765,6 +3797,10 @@ befoglaló maszkok után kell állniuk, #|# karakterrel elválasztva.
 egyszer szerepelhet.
     5. |*.bak
        Ugyanaz, mint a *|*.bak
+    6. *|/^pict\d{1,3}\.gif$/i
+       Minden fájl, kivéve a pict0.gif — pict999.gif fájlt, figyelmen kívül hagyja a kis- és nagybetűket.
+    7. *|${IRRELEVANT}
+       Minden fájl, kivéve az IRRELEVANT környezeti változóban felsoroltakat
 
     A "," (vagy ";") az egyes maszkokat, a "|" karakter pedig a befoglaló és a
 kizáró maszkok csoportját választja el egymástól.

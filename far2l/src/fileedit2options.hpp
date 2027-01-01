@@ -40,7 +40,10 @@ enum enumEditorMenus
 	MENU_FILE,
 	MENU_EDIT,
 	MENU_NAVIGATE,
-	MENU_VIEW
+	MENU_VIEW,
+	MENU_MACRO,
+	MENU_PLUGINS,
+	MENU_WINDOW
 };
 
 enum enumFileMenu
@@ -60,6 +63,7 @@ enum enumFileMenu
 	MENU_FILE_HELP,
 	MENU_FILE_PLUGINS,
 	MENU_FILE_SCREEN_LIST,
+	MENU_FILE_CLIPMGR,
 	MENU_FILE_EXIT_FAR
 };
 
@@ -150,4 +154,5 @@ enum enumViewMenu
 };
 
 void EditorShellOptions(int LastCommand, MOUSE_EVENT_RECORD *MouseEvent, FileEditor* fileEditor);
+void EditorRightMenu(FileEditor* fileEditor, int X, int Y);
 

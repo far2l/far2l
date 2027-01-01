@@ -35,6 +35,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "clipboard.hpp"
 #include "console.hpp"
+#include "clipmgr.hpp"
 
 static const wchar_t FAR_VerticalBlock_Unicode[] = L"FAR_VerticalBlock_Unicode";
 
@@ -45,6 +46,7 @@ UINT Clipboard::uInternalClipboardFormat[5] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0
 
 bool Clipboard::UseInternalClipboard = false;
 bool Clipboard::InternalClipboardOpen = false;
+int  Clipboard::UseSelectionWhenPossible = -1;
 
 // Sets UseInternalClipboard to State, and returns previous state
 bool Clipboard::SetUseInternalClipboardState(bool State)
@@ -187,6 +189,8 @@ bool Clipboard::Copy(const std::wstring &Data, bool IsVertical)
 		}
 	}
 
+	g_clipMgr.collateCopied(Data.c_str());
+
 	return true;
 }
 
@@ -308,4 +312,11 @@ BOOL EmptyInternalClipboard()
 	Clipboard::SetUseInternalClipboardState(OldState);
 
 	return ret;
+}
+
+int Clipboard::SetUseSelectionWhenPossible(int option) 
+{
+	UseSelectionWhenPossible = option; 
+	fprintf(stderr, "SetUseSelectionWhenPossible=%c\n", option > 0 ? 'P' : 'C');
+	return (int)WINPORT(ChooseClipboard)((INT)option);
 }

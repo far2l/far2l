@@ -604,12 +604,12 @@ static void AdvancedDialog()
 		{DI_TEXT,      5, 2,  0,  2,  {}, 0, Msg::FindFileSearchFirst},
 		{DI_EDIT,      5, 3,  50, 3,  {}, 0, Opt.FindOpt.strSearchInFirstSize},
 		{DI_CHECKBOX,  5, 4,  0,  4,  {Opt.FindOpt.FindAlternateStreams}, 0, Msg::FindAlternateStreams},
-		{DI_TEXT,      3, 5,  0,  5,  {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,      3, 5,  0,  5,  {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR), L""},
 		{DI_TEXT,      5, 6,  0,  6,  {}, 0, Msg::FindAlternateModeTypes},
 		{DI_EDIT,      5, 7,  35, 7,  {}, 0, Opt.FindOpt.strSearchOutFormat},
 		{DI_TEXT,      5, 8,  0,  8,  {}, 0, Msg::FindAlternateModeWidths},
 		{DI_EDIT,      5, 9,  35, 9,  {}, 0, Opt.FindOpt.strSearchOutFormatWidth},
-		{DI_TEXT,      3, 10, 0,  10, {}, DIF_SEPARATOR, L""},
+		{DI_TEXT,      3, 10, 0,  10, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR), L""},
 		{DI_BUTTON,    0, 11, 0,  11, {}, DIF_DEFAULT | DIF_CENTERGROUP, Msg::Ok},
 		{DI_BUTTON,    0, 11, 0,  11, {}, DIF_CENTERGROUP, Msg::Cancel}
 	};
@@ -716,7 +716,7 @@ static LONG_PTR WINAPI MainDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 								SendDlgMessage(hDlg, DM_GETCHECK, FAD_CHECKBOX_GITIGNORE, 0) == BSTATE_CHECKED;
 					}
 					IsRedrawFramesInProcess++;
-					CtrlObject->Cp()->ActivePanel->ChangeDisk();
+					CtrlObject->Cp()->ActiveTab().ActivePanel->ChangeDisk();
 					// Ну что ж, раз пошла такая пьянка рефрешить фреймы
 					// будем таким способом.
 					// FrameManager->ProcessKey(KEY_CONSOLE_BUFFER_RESIZE);
@@ -727,7 +727,7 @@ static LONG_PTR WINAPI MainDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 					SendDlgMessage(hDlg, DM_LISTGETITEM, FAD_COMBOBOX_WHERE, (LONG_PTR)&item);
 					item.Item.Text = strSearchFromRoot;
 					SendDlgMessage(hDlg, DM_LISTUPDATE, FAD_COMBOBOX_WHERE, (LONG_PTR)&item);
-					v->PluginMode = CtrlObject->Cp()->ActivePanel->GetMode() == PLUGIN_PANEL;
+					v->PluginMode = CtrlObject->Cp()->ActiveTab().ActivePanel->GetMode() == PLUGIN_PANEL;
 					SendDlgMessage(hDlg, DM_ENABLE, FAD_CHECKBOX_GITIGNORE, !v->PluginMode);
 					SendDlgMessage(hDlg, DM_SETCHECK, FAD_CHECKBOX_GITIGNORE,
 							!v->PluginMode && v->RespectGitIgnore ? BSTATE_CHECKED : BSTATE_UNCHECKED);
@@ -981,6 +981,7 @@ static N ApplyScanFileLengthLimit(N v)
 
 static bool ScanFileByReading(const char *Name)
 {
+	//fprintf(stderr, "read file sequentially `%s`\n", Name);
 	uint8_t buf[FILE_SCAN_READING_SIZE];
 	FDScope fd(sdc_open(Name, O_RDONLY));
 	if (!fd.Valid())
@@ -990,11 +991,13 @@ static bool ScanFileByReading(const char *Name)
 	if (len == 0)
 		return false;
 
+	//fprintf(stderr, "read file `%s` -> %ld bytes\n", Name, len);
 	return (findPattern->FindMatch(buf, len, true, true).first != (size_t)-1);
 }
 
 static bool ScanFileByMapping(const char *Name)
 {
+	//fprintf(stderr, "read file by mmap() `%s`\n", Name);
 	off_t FileSize = 0, FilePos = 0;
 	try {
 		SafeMMap smm(Name, SafeMMap::M_READ, FILE_SCAN_MMAP_WINDOW);
@@ -1002,12 +1005,16 @@ static bool ScanFileByMapping(const char *Name)
 
 		const void *View = smm.View();
 		size_t Length = smm.Length();
-		for (UINT LastPercents = 0;!StopFlag;) {
+		for (UINT LastPercents = 0; !StopFlag; ) {
 			const bool FirstFragment = (FilePos == 0);
 			const bool LastFragment = (FilePos + off_t(smm.Length()) >= FileSize);
 			const size_t AnalyzeLength = LastFragment
 				? Length - (FilePos + off_t(smm.Length()) - FileSize) : Length;
+			
+			// fprintf(stderr, "read file `%s` -> %ld of %ld bytes, %u\n", Name, AnalyzeLength, Length, LastPercents);
+
 			if (findPattern->FindMatch(View, AnalyzeLength, FirstFragment, LastFragment).first != (size_t)-1) {
+				//fprintf(stderr, "read file by mmap() `%s` true\n", Name);
 				return true;
 			}
 			if (LastFragment) {
@@ -1041,7 +1048,7 @@ static bool ScanFileByMapping(const char *Name)
 		fprintf(stderr, "%s(%s) - %s [FilePos=%llx FileSize=%llx]\n", __FUNCTION__, Name, e.what(),
 				(long long)FilePos, (long long)FileSize);
 	}
-
+	//fprintf(stderr, "read file by mmap() `%s` false\n", Name);
 	return false;
 }
 
@@ -1067,6 +1074,7 @@ struct ScanFileWorkItem : IThreadedWorkItem
 
 		if (_Result)
 			AddMenuRecord(_hDlg, _FileToReport, _FindData, _ArcIndex);
+		//fprintf(stderr, "workproc~destroy \n");
 	}
 
 	// invoked within worker thread, so make sure no FARString copied within this function
@@ -1086,6 +1094,7 @@ struct ScanFileWorkItem : IThreadedWorkItem
 		} else {
 			_Result = ScanFileByReading(FileToScanMB.c_str());
 		}
+		//fprintf(stderr, "workproc did\n");
 	}
 
 private:
@@ -1101,33 +1110,45 @@ private:
 static void AnalyzeFileItem(HANDLE hDlg, PluginPanelItem *FileItem, const wchar_t *FileName,
 		const FAR_FIND_DATA_EX &FindData)
 {
+	// fprintf(stderr, "AnalyzeWorkItem: `%ls`\n", FileName);
 	// Если включен режим поиска содержимого, тогда в поиск включаем только обычные файлы
 	if ((FindData.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) != 0
-			&& (SearchHex || !strFindStr.IsEmpty()))
+			&& (SearchHex || !strFindStr.IsEmpty())) {
+		fprintf(stderr, "AnalyzeWorkItem: `%ls` skip folder or device\n", FileName);
 		return;
-	if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 && !Opt.FindOpt.FindFolders)
-		return;
+	}
 
-	if (!FileMaskForFindFile.Compare(FileName, !Opt.FindOpt.FindCaseSensitiveFileMask))
+	if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 && !Opt.FindOpt.FindFolders) {
+		fprintf(stderr, "AnalyzeWorkItem: `%ls` skip folder and no search folders\n", FileName);
 		return;
+	}
+
+	if (!FileMaskForFindFile.Compare(FileName, !Opt.FindOpt.FindCaseSensitiveFileMask)) {
+		fprintf(stderr, "AnalyzeWorkItem: `%ls` skip by mask\n", FileName);
+		return;
+	}
 
 	size_t ArcIndex = itd.GetFindFileArcIndex();
 
 	FARString FileToReport = FileName;
 	if (ArcIndex != LIST_INDEX_NONE) {
 		FileToReport.Insert(0, strPluginSearchPath);
-	} else if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
-
-	{	// If searching files content and file's size smaller than length of searched string's
+		fprintf(stderr, "AnalyzeWorkItem: `%ls` reported\n", FileName);
+	} 
+	else if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)	{	
+		// If searching files content and file's size smaller than length of searched string's
 		// characters count - then file cannot contain it (in any codepage).
 		// This small optimization also resolves stuck on attempt to scan pseudo files like
 		// /proc/kmsg cuz they have zero size reported
-		if (findPattern && FindData.nFileSize < findPattern->MinPatternSize())
+		if (findPattern && FindData.nFileSize < findPattern->MinPatternSize()) {
+			fprintf(stderr, "AnalyzeWorkItem: `%ls` skip too small pattern\n", FileName);
 			return;
+		}
 	}
 
 	if (strFindStr.IsEmpty()) {
 		AddMenuRecord(hDlg, FileToReport, FindData, ArcIndex);
+		// fprintf(stderr, "AnalyzeWorkItem: `%ls` added\n", FileName);
 		return;
 	}
 
@@ -1153,6 +1174,7 @@ static void AnalyzeFileItem(HANDLE hDlg, PluginPanelItem *FileItem, const wchar_
 
 			if (!GetFileResult) {
 				apiRemoveDirectory(strTempDir);
+				fprintf(stderr, "AnalyzeWorkItem: `%ls` skip by remove folder\n", FileName);
 				return;
 			}
 			RemoveTemp = true;
@@ -1164,14 +1186,18 @@ static void AnalyzeFileItem(HANDLE hDlg, PluginPanelItem *FileItem, const wchar_
 	if (pMountInfo->IsMultiThreadFriendly(FileToScan.GetMB())) {
 		ScanFileWorkItem *wi = new (std::nothrow)
 				ScanFileWorkItem(hDlg, FileToScan, FileToReport, RemoveTemp, FindData, ArcIndex);
+		/*
 		if (wi) {	// do file contents scan and following logic asynchronously
 			pWorkQueue->Queue(wi);
+			//fprintf(stderr, "AnalyzeWorkItem: `%ls` queued\n", FileName);
 			return;
-		}
+		}*/
 	}
 
 	// fallback to synchronous logic
+	//fprintf(stderr, "\n");
 	ScanFileWorkItem(hDlg, FileToScan, FileToReport, RemoveTemp, FindData, ArcIndex).WorkProc();
+	fprintf(stderr, "AnalyzeWorkItem: `%ls` sync, processed\n", FileName);
 }
 
 static void AnalyzeFileItem(HANDLE hDlg, PluginPanelItem *FileItem, const wchar_t *FileName,
@@ -1734,6 +1760,7 @@ static LONG_PTR WINAPI FindDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 			if (Result) {
 				StopFlag = true;
 			}
+			fprintf(stderr, "dn_close: %d\n", Result);
 			return Result;
 		} break;
 
@@ -1741,10 +1768,15 @@ static LONG_PTR WINAPI FindDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 			PCOORD pCoord = reinterpret_cast<PCOORD>(Param2);
 			SMALL_RECT DlgRect;
 			SendDlgMessage(hDlg, DM_GETDLGRECT, 0, reinterpret_cast<LONG_PTR>(&DlgRect));
+
+			// vk: above I see
+			// 	int DlgWidth = ScrX + 1 - 2;
+			//	int DlgHeight = ScrY + 1 - 2 - 2;
+
 			int DlgWidth = DlgRect.Right - DlgRect.Left + 1;
 			int DlgHeight = DlgRect.Bottom - DlgRect.Top + 1;
 			int IncX = pCoord->X - DlgWidth - 2;
-			int IncY = pCoord->Y - DlgHeight - 2;
+			int IncY = pCoord->Y - DlgHeight - 2 - 2;
 			SendDlgMessage(hDlg, DM_ENABLEREDRAW, FALSE, 0);
 
 			for (int i = 0; i <= FD_BUTTON_STOP; i++) {
@@ -2082,6 +2114,7 @@ static void DoScanTree(HANDLE hDlg, FARString &strRoot, GitIgnoreFilter *gitIgno
 {
 	const bool recursive = SearchMode != FINDAREA_CURRENT_ONLY && SearchMode != FINDAREA_INPATH;
 	ScanTree ScTree(FALSE, recursive, Opt.FindOpt.FindSymLinks);
+
 	ScanTree::ExcludeEntry exclude;
 	if (gitIgnore) {
 		exclude = [gitIgnore, lastParent = FARString{}, inRepository = false]
@@ -2099,17 +2132,18 @@ static void DoScanTree(HANDLE hDlg, FARString &strRoot, GitIgnoreFilter *gitIgno
 			return gitIgnore->IsIgnored(entry.strFileName.GetMB(), directory);
 		};
 	}
+
 	FARString strSelName;
 	DWORD FileAttr;
 
 	if (SearchMode == FINDAREA_SELECTED)
-		CtrlObject->Cp()->ActivePanel->GetSelNameCompat(nullptr, FileAttr);
+		CtrlObject->Cp()->ActiveTab().ActivePanel->GetSelNameCompat(nullptr, FileAttr);
 
 	while (!StopFlag) {
 		FARString strCurRoot;
 
 		if (SearchMode == FINDAREA_SELECTED) {
-			if (!CtrlObject->Cp()->ActivePanel->GetSelNameCompat(&strSelName, FileAttr))
+			if (!CtrlObject->Cp()->ActiveTab().ActivePanel->GetSelNameCompat(&strSelName, FileAttr))
 				break;
 
 			if (!(FileAttr & FILE_ATTRIBUTE_DIRECTORY) || TestParentFolderName(strSelName)
@@ -2256,7 +2290,7 @@ static void ScanPluginTree(HANDLE hDlg, HANDLE hPlugin, DWORD Flags, int &Recurs
 					&& StrCmp(strCurName, L".") && !TestParentFolderName(strCurName)
 					&& (!UseFilter || Filter->FileInFilter(CurPanelItem->FindData))
 					&& (SearchMode != FINDAREA_SELECTED || RecurseLevel != 1
-							|| CtrlObject->Cp()->ActivePanel->IsSelected(strCurName))) {
+							|| CtrlObject->Cp()->ActiveTab().ActivePanel->IsSelected(strCurName))) {
 				bool SetDirectoryResult = false;
 				{
 					PluginLocker Lock;
@@ -2331,6 +2365,7 @@ static void DoPrepareFileList(HANDLE hDlg, bool respectGitIgnore)
 		strRoot = pwRoot;
 		DoScanTree(hDlg, strRoot, gitIgnore.get());
 	}
+	fprintf(stderr, "DoPrepareFileList completed\n");
 }
 
 static void DoPreparePluginList(HANDLE hDlg)
@@ -2372,16 +2407,21 @@ class FindFileThread : public Threaded
 	bool RespectGitIgnore;
 	HANDLE hDlg;
 	volatile bool bDone = false;
+	std::string GitIgnoreWarning;
 
 public:
+	// Read after CheckForDone() has joined this search's worker.
+	const std::string &GetGitIgnoreWarning() const { return GitIgnoreWarning; }
+
 	using Threaded::StartThread;
 
 	bool CheckForDone()
 	{
 		if (!bDone)
 			return false;
-
+		fprintf(stderr, "CheckForDone: WaitThread ON\n");
 		WaitThread();
+		fprintf(stderr, "CheckForDone: WaitThread OFF\n");
 		return true;
 	}
 
@@ -2392,26 +2432,34 @@ public:
 
 	virtual void *ThreadProc()
 	{
+		fprintf(stderr, "ThreadProc: ON\n");
 		InitInFileSearch();
+		fprintf(stderr, "ThreadProc: inited\n");
 		{
 			SudoClientRegion scr;
 			DWORD msec = GetProcessUptimeMSec();
 			pMountInfo.reset(new MountInfo);
+			fprintf(stderr, "ThreadProc: mount info: reset\n");
 			if (PluginMode) {
 				DoPreparePluginList(hDlg);
+				fprintf(stderr, "ThreadProc: plugin: list prepared\n");
 			} else {
 				DoPrepareFileList(hDlg, RespectGitIgnore);
 			}
+			fprintf(stderr, "ThreadProc: file listed\n", msec);
 			msec = GetProcessUptimeMSec() - msec;
 			fprintf(stderr, "FindFiles complete in %u msec\n", msec);
 			itd.SetPercent(0);
 			StopFlag = true;
 			pMountInfo.reset();
+			fprintf(stderr, "ThreadProc: searched\n");
 		}
 		ReleaseInFileSearch();
+		fprintf(stderr, "ThreadProc: released\n");
 
 		InterThreadLockAndWake itlw;
 		bDone = true;
+		fprintf(stderr, "FindFiles: bDone = TRUE\n");
 		return nullptr;
 	}
 };
@@ -2420,6 +2468,9 @@ static bool FindFilesProcess(Vars &v)
 {
 	_ALGO(CleverSysLog clv(L"FindFiles::FindFilesProcess()"));
 	// Если используется фильтр операций, то во время поиска сообщаем об этом
+
+	fprintf(stderr, "FindFilesProcess\n");
+
 	FARString strTitle(Msg::FindFileTitle);
 	FARString strSearchStr;
 
@@ -2454,14 +2505,14 @@ static bool FindFilesProcess(Vars &v)
 	}
 
 	int DlgWidth = ScrX + 1 - 2;
-	int DlgHeight = ScrY + 1 - 2;
+	int DlgHeight = ScrY + 1 - 2 - 2;
 	DialogDataEx FindDlgData[] = {
 		{DI_DOUBLEBOX, 3, 1, (short)(DlgWidth - 4), (short)(DlgHeight - 2), {}, DIF_SHOWAMPERSAND, strTitle},
 		{DI_LISTBOX,   4, 2, (short)(DlgWidth - 5), (short)(DlgHeight - 7), {}, DIF_LISTNOBOX | DIF_DISABLE, L""},
-		{DI_TEXT,      0, (short)(DlgHeight - 6), 0, (short)(DlgHeight - 6), {}, DIF_SEPARATOR2,L""},
+		{DI_TEXT,      0, (short)(DlgHeight - 6), 0, (short)(DlgHeight - 6), {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR),L""},
 		{DI_TEXT,      5, (short)(DlgHeight - 5), (short)(DlgWidth - (strFindStr.IsEmpty() ? 6 : 12)), (short)(DlgHeight - 5),{}, DIF_SHOWAMPERSAND, strSearchStr},
 		{DI_TEXT, (short)(DlgWidth - 9), (short)(DlgHeight - 5), (short)(DlgWidth - 6), (short)(DlgHeight - 5),{}, (strFindStr.IsEmpty() ? DIF_HIDDEN : 0), L""},
-		{DI_TEXT,      0, (short)(DlgHeight - 4), 0, (short)(DlgHeight - 4), {}, DIF_SEPARATOR,L""},
+		{DI_TEXT,      0, (short)(DlgHeight - 4), 0, (short)(DlgHeight - 4), {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR),L""},
 		{DI_BUTTON,    0, (short)(DlgHeight - 3), 0, (short)(DlgHeight - 3), {}, DIF_FOCUS | DIF_DEFAULT | DIF_CENTERGROUP, Msg::FindNewSearch},
 		{DI_BUTTON,    0, (short)(DlgHeight - 3), 0, (short)(DlgHeight - 3), {}, DIF_CENTERGROUP | DIF_DISABLE,Msg::FindGoTo},
 		{DI_BUTTON,    0, (short)(DlgHeight - 3), 0, (short)(DlgHeight - 3), {}, DIF_CENTERGROUP | DIF_DISABLE,Msg::FindView},
@@ -2473,7 +2524,7 @@ static bool FindFilesProcess(Vars &v)
 	ChangePriority ChPriority(ChangePriority::NORMAL);
 
 	if (v.PluginMode) {
-		Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+		Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 		HANDLE hPlugin = ActivePanel->GetPluginHandle();
 		OpenPluginInfo Info;
 		{
@@ -2524,6 +2575,13 @@ static bool FindFilesProcess(Vars &v)
 		Dlg.Process();
 		WAIT_FOR_AND_DISPATCH_INTER_THREAD_CALLS(fft.CheckForDone());
 
+		if (!fft.GetGitIgnoreWarning().empty()) {
+			FARString warning;
+			const FARString root(fft.GetGitIgnoreWarning());
+			warning.Format(Msg::FindGitIgnoreFailed, root.CPtr());
+			ExMessager message(Msg::FindFileTitle);
+			message.AddDupWrap(warning).Add(Msg::Ok).Show(MSG_WARNING | MSG_LEFTALIGN, 1);
+		}
 		PauseFlag = false;
 		StopFlag = false;
 
@@ -2585,7 +2643,7 @@ static bool FindFilesProcess(Vars &v)
 					HANDLE hNewPlugin = CtrlObject->Plugins.OpenFindListPlugin(PanelItems, ItemsNumber);
 
 					if (hNewPlugin != INVALID_HANDLE_VALUE) {
-						Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+						Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 						Panel *NewPanel = CtrlObject->Cp()->ChangePanel(ActivePanel, FILE_PANEL, TRUE, TRUE);
 						NewPanel->SetPluginMode(hNewPlugin, L"", true);
 						NewPanel->SetVisible(TRUE);
@@ -2606,7 +2664,7 @@ static bool FindFilesProcess(Vars &v)
 				FINDLIST FindItem;
 				itd.GetFindListItem(v.FindExitIndex, FindItem);
 				FARString strFileName = FindItem.FindData.strFileName;
-				Panel *FindPanel = CtrlObject->Cp()->ActivePanel;
+				Panel *FindPanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 
 				if (FindItem.ArcIndex != LIST_INDEX_NONE) {
 					ARCLIST ArcItem;
@@ -2711,7 +2769,7 @@ FindFiles::FindFiles()
 	static FARString strSearchFromRoot;
 	static int LastCmpCase = 0, LastWholeWords = 0, LastSearchInArchives = 0, LastSearchHex = 0;
 	// Создадим объект фильтра
-	Filter = new FileFilter(CtrlObject->Cp()->ActivePanel, FFT_FINDFILE);
+	Filter = new FileFilter(CtrlObject->Cp()->ActiveTab().ActivePanel, FFT_FINDFILE);
 	CmpCase = LastCmpCase;
 	WholeWords = LastWholeWords;
 	SearchInArchives = LastSearchInArchives;
@@ -2732,9 +2790,10 @@ FindFiles::FindFiles()
 	do {
 		v.Clear();
 		itd.ClearAllLists();
-		Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
+		Panel *ActivePanel = CtrlObject->Cp()->ActiveTab().ActivePanel;
 		v.PluginMode = ActivePanel->GetMode() == PLUGIN_PANEL && ActivePanel->IsVisible();
 		strSearchFromRoot = Msg::SearchFromRootFolder;
+		const bool gitAvailable = true;
 		const wchar_t *MasksHistoryName = L"Masks", *TextHistoryName = L"SearchText";
 		const wchar_t *HexMask = L"HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH HH";
 		std::wstring VSeparator(Rows + 2, BoxSymbols[BS_V1]);
@@ -2744,27 +2803,27 @@ FindFiles::FindFiles()
 			{DI_DOUBLEBOX, 3,       1,     W - 4,   H - 2, {}, 0,               Msg::FindFileTitle},
 			{DI_TEXT,      5,       2,     0,       2,     {}, 0,               Msg::FindFileMasks},
 			{DI_EDIT,      5,       3,     R,       3,     {(DWORD_PTR)MasksHistoryName}, DIF_FOCUS | DIF_HISTORY | DIF_USELASTHISTORY, L""},
-			{DI_TEXT,      3,       4,     0,       5,     {}, DIF_SEPARATOR,   L""},
+			{DI_TEXT,      3,       4,     0,       5,     {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR),   L""},
 			{DI_TEXT,      5,       5,     0,       6,     {}, 0,               L""},
 			{DI_EDIT,      5,       6,     R,       6,     {(DWORD_PTR)TextHistoryName}, DIF_HISTORY,     L""},
 			{DI_FIXEDIT,   5,       6,     R,       6,     {(DWORD_PTR)HexMask}, DIF_MASKEDIT,    L""},
 			{DI_TEXT,      5,       7,     0,       7,     {}, 0,               L""},
 			{DI_COMBOBOX,  5,       8,     R,       8,     {}, DIF_DROPDOWNLIST | DIF_LISTNOAMPERSAND, L""},
-			{DI_TEXT,      3,       Y - 1, 0,       Y - 1, {}, DIF_SEPARATOR,   L""},
+			{DI_TEXT,      3,       Y - 1, 0,       Y - 1, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR),   L""},
 			{DI_CHECKBOX,  5,       Y,     0,       Y,     {}, 0,               Msg::FindFileCaseFileMask},
 			{DI_CHECKBOX,  5,       Y + 1, 0,       Y + 1, {}, 0,               Msg::FindFileCase},
 			{DI_CHECKBOX,  5,       Y + 2, 0,       Y + 2, {}, 0,               Msg::FindFileWholeWords},
 			{DI_CHECKBOX,  5,       Y + 3, 0,       Y + 3, {}, 0,               Msg::SearchForHex},
-			{DI_CHECKBOX,  5,       Y + 4, 0,       Y + 4, {v.RespectGitIgnore}, 0,                        Msg::FindRespectGitIgnore},
+			{DI_CHECKBOX,  5,       Y + 4, 0,       Y + 4, {v.RespectGitIgnore}, 0,               Msg::FindRespectGitIgnore},
 			{DI_CHECKBOX,  Mid + 2, Y,     0,       Y,     {UseFilter ? BSTATE_CHECKED : BSTATE_UNCHECKED}, DIF_AUTOMATION,  Msg::FindUseFilter},
 			{DI_CHECKBOX,  Mid + 2, Y + 1, 0,       Y + 1, {}, 0,               Msg::FindArchives},
 			{DI_CHECKBOX,  Mid + 2, Y + 2, 0,       Y + 2, {}, 0,               Msg::FindFolders},
 			{DI_CHECKBOX,  Mid + 2, Y + 3, 0,       Y + 3, {}, 0,               Msg::FindSymLinks},
-			{DI_TEXT,      3,       H - 6, 0,       H - 6, {}, DIF_SEPARATOR,   L""},
-			{DI_VTEXT,     Mid,     Y - 1, 0,       Y - 1, {}, DIF_BOXCOLOR,    VSeparator.c_str()},
+			{DI_TEXT,      3,       H - 6, 0,       H - 6, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR),   L""},
+			{DI_VTEXT,     Mid,     Y - 1, 0,       Y - 1, {}, (Opt.Backend.UseModernLook ?  0 : DIF_BOXCOLOR), (Opt.Backend.UseModernLook ?  L"" : VSeparator.c_str() )},
 			{DI_TEXT,      5,       H - 5, Mid - 1, H - 5, {}, 0,               Msg::SearchWhere},
 			{DI_COMBOBOX,  Mid,     H - 5, R,       H - 5, {}, DIF_DROPDOWNLIST | DIF_LISTNOAMPERSAND, L""},
-			{DI_TEXT,      3,       H - 4, 0,       H - 4, {}, DIF_SEPARATOR,   L""},
+			{DI_TEXT,      3,       H - 4, 0,       H - 4, {}, (Opt.Backend.UseModernLook ?  0 : DIF_SEPARATOR),   L""},
 			{DI_BUTTON,    0,       H - 3, 0,       H - 3, {}, DIF_DEFAULT | DIF_CENTERGROUP, Msg::FindFileFind},
 			{DI_BUTTON,    0,       H - 3, 0,       H - 3, {}, DIF_CENTERGROUP, Msg::FindFileDrive},
 			{DI_BUTTON,    0,       H - 3, 0,       H - 3, {}, DIF_CENTERGROUP | DIF_AUTOMATION | (UseFilter ? 0 : DIF_DISABLE), Msg::FindFileSetFilter},
@@ -2854,6 +2913,11 @@ FindFiles::FindFiles()
 			Opt.FindOpt.FindFolders = (FindAskDlg[FAD_CHECKBOX_DIRS].Selected == BSTATE_CHECKED);
 		}
 
+		v.RespectGitIgnore = !(FindAskDlg[FAD_CHECKBOX_GITIGNORE].Flags & DIF_DISABLE)
+				&& FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected == BSTATE_CHECKED;
+		if (!v.PluginMode && gitAvailable)
+			Opt.FindOpt.RespectGitIgnore = v.RespectGitIgnore;
+
 		if (!v.PluginMode) {
 			v.RespectGitIgnore = FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected == BSTATE_CHECKED;
 			Opt.FindOpt.FindSymLinks = (FindAskDlg[FAD_CHECKBOX_LINKS].Selected == BSTATE_CHECKED);
@@ -2915,7 +2979,7 @@ FindFiles::FindFiles()
 		if (!strFindStr.IsEmpty())
 			Editor::SetReplaceMode(FALSE);
 	} while (FindFilesProcess(v));
-	CtrlObject->Cp()->ActivePanel->SetTitle();
+	CtrlObject->Cp()->ActiveTab().ActivePanel->SetTitle();
 }
 
 FindFiles::~FindFiles()
